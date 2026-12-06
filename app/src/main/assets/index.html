@@ -628,6 +628,8 @@ window.appBack = () => {
   const open = ['#menu','#topmenu'].map(s=>$(s)).find(m=>m && !m.hidden);
   if(open){ open.hidden = true; return true; }
   if(view.name === 'home') return false;
+  if(view.name === 'lanselect'){ go(view.app ? {name:'games', app:view.app} : {name:'games'}); return true; }
+  if(view.name === 'lancreate'){ go(view.app ? {name:'games', app:view.app} : {name:'lanselect'}); return true; }
   if(view.name === 'list' || view.name === 'proxy' || view.name === 'games' || view.name === 'bot'){ go({name:'home'}); return true; }
   const back = $('#back'); if(back){ back.click(); return true; }
   go({name:'list'}); return true;
@@ -879,6 +881,8 @@ function render(){
   else if(view.name==='proxy-faq') renderProxyFaq();
   else if(view.name==='addrport') renderAddrPort();
   else if(view.name==='games') renderGames();
+  else if(view.name==='lanselect') renderLanSelect();
+  else if(view.name==='lancreate') renderLanCreate();
   else if(view.name==='bot') renderBot();
 }
 
@@ -1160,7 +1164,7 @@ function renderGames(){
           <div class="g-row"><span>Пинг</span><b id="g-ping">${lanOn() ? '–' : '—'}</b></div>
         </div>
         <div class="g-tuns">
-          <div class="g-tuns-head">Мои туннели</div>
+          <div class="g-tuns-head">Туннель для игры</div>
           <p class="g-tuns-hint">Выберите один туннель — игра пойдёт через него. Чтобы играть с другом в одну сеть (например, Minecraft), оба включите один и тот же туннель на одном сервере.</p>
           <div class="g-tun-list">
             <label class="g-tun ${!sel?'sel':''}">
@@ -1169,20 +1173,25 @@ function renderGames(){
               <span class="g-tun-tag">бесплатный</span>
             </label>
             ${myTunnels.map(t => `
-              <label class="g-tun ${sel && t.id===sel.id ? 'sel':''}">
-                <input type="radio" name="lant" value="${t.id}" ${sel && t.id===sel.id ? 'checked':''}>
-                <span class="g-tun-name">${esc(t.name)}</span>
-                <span class="g-tun-tag">${esc(t.peers && t.peers[0] && t.peers[0].endpoint ? t.peers[0].endpoint : 'свой сервер')}</span>
-              </label>`).join('')}
+              ${sel && t.id===sel.id
+                ? `<label class="g-tun sel">
+                    <input type="radio" name="lant" value="${t.id}" checked>
+                    <span class="g-tun-name">${esc(t.name)}</span>
+                    <span class="g-tun-tag">${esc(t.peers && t.peers[0] && t.peers[0].endpoint ? t.peers[0].endpoint : 'свой сервер')}</span>
+                  </label>`
+                : ''}
+            `).join('')}
+            <button type="button" class="g-newtun" id="g-choose-existing">Выбрать существующий VPN-туннель…</button>
+            <button type="button" class="g-newtun" id="g-create-new">+ Создать новый туннель</button>
           </div>
-          <button type="button" class="g-newtun" id="g-newtun">+ Создать туннель</button>
         </div>
         <button type="button" class="g-boost ${lanOn()?'on':''}" id="g-boost">${lanOn() ? 'Остановить ускорение' : 'Ускорить'}</button>
         <button type="button" class="g-back" id="g-to-list">← К списку игр</button>
       </main>`;
     $('#g-back').onclick = () => go({name:'games'});
     $('#g-to-list').onclick = () => go({name:'games'});
-    $('#g-newtun').onclick = () => go({name:'list'});
+    $('#g-create-new').onclick = () => go({name:'lancreate', app:g.p});
+    $('#g-choose-existing').onclick = () => go({name:'lanselect', app:g.p});
     box.querySelectorAll('.g-tun input[name="lant"]').forEach(inp => inp.onchange = () => {
       saveLanTunnel(inp.id === 'lan-warp' ? '' : (inp.value || '')); renderGames(); toast('Туннель для игры выбран');
     });
@@ -1212,6 +1221,114 @@ function renderGames(){
     </main>`;
   $('#g-home').onclick = () => go({name:'home'});
   box.querySelectorAll('.g-item').forEach(el => el.onclick = () => go({name:'games', app:el.dataset.p}));
+}
+// Выбор существующего VPN-туннеля для ускорения игры
+function renderLanSelect(){
+  const box = $('#app');
+  const g = targetApp();
+  const sel = lanTargetTunnel();
+  document.title = 'Выбор туннеля';
+  box.innerHTML = `
+    <header class="gbar"><button class="iconbtn" id="ls-back" aria-label="Назад">${ICON.back}</button>
+      <h1 class="gtitle">${g ? 'Туннель — ' + esc(g.n) : 'Туннель для ускорения'}</h1></header>
+    <main class="gmain">
+      <p class="g-tuns-hint" style="margin:0 0 14px">Выберите один туннель — игра пойдёт через него. Чтобы играть с другом в одну сеть (например, Minecraft), оба включите один и тот же туннель на одном сервере.</p>
+      <div class="g-tun-list">
+        <label class="g-tun ${!sel?'sel':''}">
+          <input type="radio" name="lant" id="ls-warp" ${!sel?'checked':''}>
+          <span class="g-tun-name">WARP (встроенный)</span>
+          <span class="g-tun-tag">бесплатный</span>
+        </label>
+        ${tunnels.map(t => `
+          <label class="g-tun ${sel && t.id===sel.id ? 'sel':''}">
+            <input type="radio" name="lant" value="${t.id}" data-id="${t.id}" ${sel && t.id===sel.id ? 'checked':''}>
+            <span class="g-tun-name">${esc(t.name)}</span>
+            <span class="g-tun-tag">${esc(t.peers && t.peers[0] && t.peers[0].endpoint ? t.peers[0].endpoint : 'свой сервер')}</span>
+          </label>`).join('')}
+      </div>
+      <button type="button" class="g-newtun" id="ls-create">+ Создать новый туннель</button>
+    </main>`;
+  const back = () => g ? go({name:'games', app:g.p}) : go({name:'games'});
+  $('#ls-back').onclick = back;
+  $('#ls-create').onclick = () => go({name:'lancreate', app:g ? g.p : null});
+  box.querySelectorAll('.g-tun input[name="lant"]').forEach(inp => inp.onchange = () => {
+    saveLanTunnel(inp.id === 'ls-warp' ? '' : (inp.value || ''));
+    toast('Туннель для игры выбран');
+    go(g ? {name:'games', app:g.p} : {name:'lanselect'});
+  });
+}
+// Создание нового VPN-туннеля внутри раздела «Ускоритель»
+function renderLanCreate(){
+  const box = $('#app');
+  const g = targetApp();
+  const d = {name:'', priv:genPrivate(), address:'', pub:'', endpoint:''};
+  document.title = 'Новый туннель';
+  const back = () => g ? go({name:'games', app:g.p}) : go({name:'lanselect'});
+  box.innerHTML = `
+    <header class="gbar"><button class="iconbtn" id="lc-back" aria-label="Отмена">${ICON.back}</button>
+      <h1 class="gtitle">Новый туннель</h1></header>
+    <main class="gmain">
+      <div class="section"><div class="card">
+        <div class="field"><label for="lc-name">Название</label>
+          <input class="text" id="lc-name" placeholder="например, game" autocomplete="off" maxlength="15">
+          <span class="err" id="lc-e-name" hidden>До 15 символов: латиница, цифры, _ = + . -</span></div>
+        <div class="field"><label for="lc-priv">Приватный ключ</label>
+          <div class="inline"><input id="lc-priv" value="${esc(d.priv)}" spellcheck="false" autocomplete="off">
+            <button type="button" class="small" id="lc-gen">Сгенерировать</button></div></div>
+        <div class="field"><label for="lc-addr">Адреса</label>
+          <input id="lc-addr" placeholder="10.0.0.2/32" spellcheck="false">
+          <span class="err" id="lc-e-addr" hidden>Укажите адрес с маской, например 10.0.0.2/32</span></div>
+        <div class="field"><label for="lc-pub">Публичный ключ сервера</label>
+          <input id="lc-pub" placeholder="ключ сервера, Base64" spellcheck="false" autocomplete="off">
+          <span class="err" id="lc-e-pub" hidden>Нужен ключ сервера: 44 символа Base64</span></div>
+        <div class="field"><label for="lc-endpoint">Endpoint</label>
+          <input id="lc-endpoint" placeholder="vpn.example.org:51820" spellcheck="false">
+          <span class="err" id="lc-e-endpoint" hidden>Формат: хост:порт, например 203.0.113.10:51820</span></div>
+        <div class="field"><label for="lc-conf">Вставить из .conf <span class="opt">необязательно</span></label>
+          <textarea id="lc-conf" spellcheck="false" style="width:100%;min-height:72px;resize:vertical;border:1px solid var(--line);background:var(--field);color:var(--fg);border-radius:9px;padding:10px 12px;font:13px var(--mono)" placeholder="[Peer]&#10;PublicKey = …&#10;Endpoint = …"></textarea>
+          <span class="pastenote" id="lc-conf-note">Можно вставить текст файла .conf — ключ сервера и адрес подставятся сами.</span></div>
+      </div></div>
+      <button type="button" class="g-boost" id="lc-save">Сохранить и выбрать</button>
+    </main>`;
+  const bind = (sel,k) => { const el = box.querySelector(sel); el.value = d[k] ?? ''; el.addEventListener('input', () => d[k] = el.value); };
+  bind('#lc-name','name'); bind('#lc-priv','priv'); bind('#lc-addr','address'); bind('#lc-pub','pub'); bind('#lc-endpoint','endpoint');
+  $('#lc-gen').onclick = () => { d.priv = genPrivate(); $('#lc-priv').value = d.priv; };
+  $('#lc-conf').addEventListener('input', e => {
+    const txt = e.target.value; const note = $('#lc-conf-note');
+    if(!txt.trim()){ note.className='pastenote'; note.textContent='Можно вставить текст файла .conf — ключ сервера и адрес подставятся сами.'; return; }
+    const r = peerFromConf(txt);
+    if(!r){ note.className='pastenote bad'; note.textContent='Не нашёл ключ сервера. Проверьте, что есть раздел [Peer] со строкой PublicKey = …'; return; }
+    d.pub = r.pub; $('#lc-pub').value = r.pub;
+    if(r.endpoint){ d.endpoint = r.endpoint; $('#lc-endpoint').value = r.endpoint; }
+    if(r.allowed){ /* allowed по умолчанию */ }
+    note.className='pastenote'; note.textContent='Ключ сервера подставлен' + (r.endpoint ? ', Endpoint тоже' : '');
+  });
+  $('#lc-back').onclick = back;
+  $('#lc-save').onclick = () => {
+    const name = d.name.trim();
+    const okName = isName(name) && name.toLowerCase() !== MAIN_NAME && !tunnels.some(x => x.name === name);
+    const okPriv = !!pubFromPriv(d.priv);
+    const okAddr = isCidrList(d.address);
+    const okPub = isKey(d.pub) && d.pub.trim() !== pubFromPriv(d.priv);
+    const okEp = d.endpoint.trim() === '' || isEndpoint(d.endpoint);
+    $('#lc-e-name').hidden = okName; $('#lc-name').classList.toggle('bad', !okName);
+    $('#lc-e-addr').hidden = okAddr; $('#lc-addr').classList.toggle('bad', !okAddr);
+    $('#lc-e-pub').hidden = okPub; $('#lc-pub').classList.toggle('bad', !okPub);
+    $('#lc-e-endpoint').hidden = okEp; $('#lc-endpoint').classList.toggle('bad', !okEp);
+    $('#lc-e-name').textContent = !isName(name) ? 'До 15 символов: латиница, цифры, _ = + . -'
+      : name.toLowerCase() === MAIN_NAME ? 'Это название занято большой кнопкой, выберите другое'
+      : 'Туннель с таким названием уже есть';
+    if(!(okName && okPriv && okAddr && okPub && okEp)){
+      if(!okName) $('#lc-name').focus(); else if(!okAddr) $('#lc-addr').focus(); else if(!okPub) $('#lc-pub').focus(); else if(!okEp) $('#lc-endpoint').focus();
+      return;
+    }
+    const t = {id:uid(), on:false, name, priv:d.priv.trim(), address:d.address.trim(), port:'', mtu:'', dns:'',
+      jc:'', jmin:'', jmax:'', awgx:'',
+      peers:[{pub:d.pub.trim(), psk:'', endpoint:d.endpoint.trim(), allowed:'0.0.0.0/0, ::/0', keepalive:''}]};
+    tunnels.push(t); save(); saveLanTunnel(t.id);
+    toast('Туннель создан и выбран');
+    back();
+  };
 }
 function appIcon(a){
   return `<svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -2010,7 +2127,10 @@ Endpoint = vpn.example.org:51820"></textarea>
     sec.querySelector('[data-act="rm"]').onclick = () => { d.peers.splice(+sec.dataset.i,1); renderEdit(); };
   });
   $('#addpeer').onclick = () => { d.peers.push(newPeer()); renderEdit(); app.querySelector(`#p${d.peers.length-1}-pub`)?.focus(); };
-  $('#back').onclick = () => { const back = existing ? {name:'detail', id:existing.id} : {name:'list'}; go(back); };
+  $('#back').onclick = () => {
+    if(view.backTo){ go(view.backTo === 'games' ? (view.backApp ? {name:'games', app:view.backApp} : {name:'games'}) : {name:'lanselect', app:view.backApp}); return; }
+    const back = existing ? {name:'detail', id:existing.id} : {name:'list'}; go(back);
+  };
   $('#f').onsubmit = e => { e.preventDefault(); doSave(); };
   $('#save').onclick = doSave;
 
@@ -2072,7 +2192,16 @@ Endpoint = vpn.example.org:51820"></textarea>
       jc:d.jc.trim(), jmin:d.jmin.trim(), jmax:d.jmax.trim(), awgx:parseAwgExtra(d.awgx).out.map(([k,v])=>`${k} = ${v}`).join('\n'),
       peers:d.peers.map(p=>({pub:p.pub.trim(), psk:p.psk.trim(), endpoint:p.endpoint.trim(), allowed:p.allowed.trim(), keepalive:p.keepalive.trim()}))};
     if(existing){ const oldName = existing.name; Object.assign(existing, clean); delete existing.example; save(); go({name:'detail', id:existing.id}); if(existing.on) reapplyRunning(oldName); }
-    else { const t = {id:uid(), on:false, ...clean}; tunnels.push(t); save(); go({name:'list'}); }
+    else {
+      const t = {id:uid(), on:false, ...clean}; tunnels.push(t); save();
+      if(view.backTo){
+        saveLanTunnel(t.id);
+        if(view.backTo === 'games') go(view.backApp ? {name:'games', app:view.backApp} : {name:'games'});
+        else go({name:'lanselect', app:view.backApp});
+        toast('Туннель создан и выбран'); return;
+      }
+      go({name:'list'});
+    }
     toast('Сохранено');
   }
 }
