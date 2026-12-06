@@ -301,6 +301,19 @@ main.start{min-height:100%;box-sizing:border-box;display:flex;flex-direction:col
 .g-boost.on{background:var(--line);color:var(--muted);box-shadow:none}
 .g-back{width:100%;margin-top:10px;border:0;background:transparent;color:var(--muted);font:600 14.5px var(--display);padding:10px;cursor:pointer}
 .g-back:hover{color:var(--fg);background:var(--field);border-radius:10px}
+/* Мои туннели в ускорителе */
+.g-tuns{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:16px;text-align:left}
+.g-tuns-head{font-size:15px;font-weight:800;margin-bottom:4px}
+.g-tuns-hint{color:var(--muted);font-size:12.5px;line-height:1.45;margin:0 0 12px}
+.g-tun-list{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.g-tun{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;transition:border-color .12s,background .12s}
+.g-tun:hover{border-color:color-mix(in srgb,var(--brand) 40%,transparent)}
+.g-tun.sel{border-color:var(--brand);background:color-mix(in srgb,var(--brand) 8%,transparent)}
+.g-tun input{accent-color:var(--brand);width:18px;height:18px;flex:none}
+.g-tun-name{flex:1;font-size:14.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-tun-tag{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
+.g-newtun{width:100%;border:1px dashed var(--line);border-radius:12px;padding:11px;cursor:pointer;font:700 14px var(--display);color:var(--brand);background:transparent;transition:background .12s}
+.g-newtun:hover{background:color-mix(in srgb,var(--brand) 8%,transparent)}
 .paddr{margin-top:12px;width:min(340px,100%);box-sizing:border-box;text-align:left;padding:10px 12px;
   background:var(--surface);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;gap:6px}
 .paddr-head{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
@@ -1031,7 +1044,7 @@ function renderHome(){
           <path d="M10 11.5h.01M12.5 12.8h.01"/>
         </svg>
       </button>
-      <h1 class="start-title">LAN</h1>
+      <h1 class="start-title">LAN-ускоритель</h1>
       </div>
       </div>
     </main>`;
@@ -1071,10 +1084,26 @@ function gameColor(g){
   const known = GAMES.find(x => x.p === (g && g.p));
   return known ? known.c : (g && g.c) || '#6b7785';
 }
+function saveLanTunnel(id){ try{ localStorage.setItem('lan.tunnel', id); }catch(e){} }
+// Какой туннель включить при нажатии «Ускорить» в LAN: встроенный WARP или выбранный пользователем
+function lanTargetTunnel(){
+  let id = ''; try{ id = localStorage.getItem('lan.tunnel') || ''; }catch(e){}
+  return tunnels.find(t => t.id === id) || null;
+}
+// Включён ли сейчас ускоритель (VPN или выбранный туннель)
+function lanOn(){
+  return main.on || tunnels.some(t => t.on);
+}
+// Выключить все туннели и встроенный WARP
+function setTunnelOffAll(){
+  tunnels.forEach(t => { if(t.on) setTunnelOn(t.id, false); });
+}
 function renderGames(){
   const box = $('#app');
   const g = targetApp();
   if(g){
+    const sel = lanTargetTunnel();
+    const myTunnels = tunnels;
     document.title = 'Ускоритель — ' + g.n;
     box.innerHTML = `
       <header class="gbar"><button class="iconbtn" id="g-back" aria-label="Назад">${ICON.back}</button>
@@ -1084,20 +1113,48 @@ function renderGames(){
           <div class="g-ico" style="background:${gameColor(g)}">${appIcon(g)}</div>
           <div>
             <h2 class="g-name">${esc(g.n)}</h2>
-            <p class="g-stat">${main.on ? 'Ускорение активно' : 'Ожидает запуска'}</p>
+            <p class="g-stat">${lanOn() ? 'Ускорение активно' : 'Ожидает запуска'}</p>
           </div>
         </div>
         <div class="g-card">
-          <div class="g-row"><span>Статус</span><b id="g-status">${main.on ? 'Ускорено' : 'Выключено'}</b></div>
-          <div class="g-row"><span>Сервер</span><b>Ближайший</b></div>
-          <div class="g-row"><span>Пинг</span><b id="g-ping">${main.on ? '–' : '—'}</b></div>
+          <div class="g-row"><span>Статус</span><b id="g-status">${lanOn() ? 'Ускорено' : 'Выключено'}</b></div>
+          <div class="g-row"><span>Сервер</span><b id="g-server">${sel ? esc(sel.name) : 'WARP (встроенный)'}</b></div>
+          <div class="g-row"><span>Пинг</span><b id="g-ping">${lanOn() ? '–' : '—'}</b></div>
         </div>
-        <button type="button" class="g-boost ${main.on?'on':''}" id="g-boost">${main.on ? 'Остановить ускорение' : 'Ускорить'}</button>
+        <div class="g-tuns">
+          <div class="g-tuns-head">Мои туннели</div>
+          <p class="g-tuns-hint">Выберите один туннель — игра пойдёт через него. Чтобы играть с другом в одну сеть (например, Minecraft), оба включите один и тот же туннель на одном сервере.</p>
+          <div class="g-tun-list">
+            <label class="g-tun ${!sel?'sel':''}">
+              <input type="radio" name="lant" id="lan-warp" ${!sel?'checked':''}>
+              <span class="g-tun-name">WARP (встроенный)</span>
+              <span class="g-tun-tag">бесплатный</span>
+            </label>
+            ${myTunnels.map(t => `
+              <label class="g-tun ${sel && t.id===sel.id ? 'sel':''}">
+                <input type="radio" name="lant" value="${t.id}" ${sel && t.id===sel.id ? 'checked':''}>
+                <span class="g-tun-name">${esc(t.name)}</span>
+                <span class="g-tun-tag">${esc(t.peers && t.peers[0] && t.peers[0].endpoint ? t.peers[0].endpoint : 'свой сервер')}</span>
+              </label>`).join('')}
+          </div>
+          <button type="button" class="g-newtun" id="g-newtun">+ Создать туннель</button>
+        </div>
+        <button type="button" class="g-boost ${lanOn()?'on':''}" id="g-boost">${lanOn() ? 'Остановить ускорение' : 'Ускорить'}</button>
         <button type="button" class="g-back" id="g-to-list">← К списку игр</button>
       </main>`;
     $('#g-back').onclick = () => go({name:'games'});
     $('#g-to-list').onclick = () => go({name:'games'});
-    $('#g-boost').onclick = () => setMainOn(!main.on);
+    $('#g-newtun').onclick = () => go({name:'list'});
+    box.querySelectorAll('.g-tun input[name="lant"]').forEach(inp => inp.onchange = () => {
+      saveLanTunnel(inp.id === 'lan-warp' ? '' : (inp.value || '')); renderGames(); toast('Туннель для игры выбран');
+    });
+    $('#g-boost').onclick = () => {
+      if(lanOn()){ setMainOn(false); setTunnelOffAll(); return; }
+      // Включить выбранный туннель: свой или встроенный WARP
+      const t = lanTargetTunnel();
+      if(t) setTunnelOn(t.id, true);
+      else setMainOn(true);
+    };
     return;
   }
   document.title = 'Ускоритель игр';
