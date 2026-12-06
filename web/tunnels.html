@@ -3,6 +3,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/tweetnacl/1.0.3/nacl-fast.min.js"></script>
+<script src="js/qrcode.js"></script>
+<script src="js/qrcode_UTF8.js"></script>
 <style>
 /* Layout: одноколоночное мобильное приложение, центрированное, экран списка ↔ экран редактора, плавающая кнопка «+» */
 :root{
@@ -243,6 +245,16 @@ main.start{min-height:100%;box-sizing:border-box;display:flex;flex-direction:col
 .start-icon.games:hover{box-shadow:0 22px 46px color-mix(in srgb,#f42f50 48%,transparent)}
 .start-icon.bot{background:linear-gradient(145deg,#5b6bff,#a855f7);box-shadow:0 18px 40px color-mix(in srgb,#a855f7 40%,transparent)}
 .start-icon.bot:hover{box-shadow:0 22px 46px color-mix(in srgb,#a855f7 48%,transparent)}
+.start-icon.netcheck{background:linear-gradient(145deg,#0ea5e9,#2563eb);box-shadow:0 18px 40px color-mix(in srgb,#2563eb 40%,transparent)}
+.start-icon.netcheck:hover{box-shadow:0 22px 46px color-mix(in srgb,#2563eb 48%,transparent)}
+.g-modebar{display:flex;gap:6px;margin:2px 0 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:6px}
+.g-modebar button{flex:1;border:0;background:transparent;color:var(--muted);font:700 14px var(--display);padding:10px;border-radius:10px;cursor:pointer}
+.g-modebar button.on{background:linear-gradient(145deg,#ff6b35,#f42f50);color:#fff}
+.g-search{width:100%;box-sizing:border-box;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:12px;padding:12px 14px;font:14px var(--display);margin:0 0 12px}
+.g-none{color:var(--muted);text-align:center;padding:24px 12px;font-size:14px}
+.g-code{font:800 16px var(--mono);letter-spacing:.12em}
+.qr-box{background:#fff;border-radius:14px;padding:12px;margin:14px auto 4px;display:inline-block;max-width:100%}
+.qr-box svg{width:100%;height:auto;max-width:320px;display:block}
 .start-brand{display:flex;flex-direction:column;align-items:center;gap:12px}
 .start-icon{width:128px;height:128px;border-radius:34px;background:var(--brand);display:grid;place-items:center;border:0;padding:0;cursor:pointer;
   box-shadow:0 18px 40px color-mix(in srgb,var(--brand) 35%,transparent);transition:transform .12s,box-shadow .2s}
@@ -612,6 +624,7 @@ window.appBack = () => {
   if(view.name === 'home') return false;
   if(view.name === 'lanselect'){ go(view.app ? {name:'games', app:view.app} : {name:'games'}); return true; }
   if(view.name === 'lancreate'){ go(view.app ? {name:'games', app:view.app} : {name:'lanselect'}); return true; }
+  if(view.name === 'netcheck'){ go({name:'home'}); return true; }
   if(view.name === 'list' || view.name === 'proxy' || view.name === 'games' || view.name === 'bot'){ go({name:'home'}); return true; }
   const back = $('#back'); if(back){ back.click(); return true; }
   go({name:'list'}); return true;
@@ -865,6 +878,7 @@ function render(){
   else if(view.name==='games') renderGames();
   else if(view.name==='lanselect') renderLanSelect();
   else if(view.name==='lancreate') renderLanCreate();
+  else if(view.name==='netcheck') renderNetCheck();
   else if(view.name==='bot') renderBot();
 }
 
@@ -1069,12 +1083,23 @@ function renderHome(){
       </button>
       <h1 class="start-title">Словарный бот</h1>
       </div>
+      <div class="start-app">
+      <button type="button" class="start-icon netcheck" id="start-net" aria-label="Проверка IP">
+        <svg viewBox="0 0 24 24" width="64" height="64" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M3 12h18"/>
+          <path d="M12 3c2.6 2.6 4 5.6 4 9s-1.4 6.4-4 9c-2.6-2.6-4-5.6-4-9s1.4-6.4 4-9z"/>
+        </svg>
+      </button>
+      <h1 class="start-title">Проверка IP</h1>
+      </div>
       </div>
     </main>`;
   $('#start-open').onclick = () => { go({name:'list'}); adMoment(); };
   $('#start-proxy').onclick = () => { go({name:'proxy'}); adMoment(); };
   $('#start-games').onclick = () => { go({name:'games'}); adMoment(); };
   $('#start-bot').onclick = () => { go({name:'bot'}); adMoment(); };
+  $('#start-net').onclick = () => { go({name:'netcheck'}); adMoment(); };
   const top = $('#topmenu'), btn = $('#home-menu');
   btn.onclick = e => { e.stopPropagation(); top.hidden = !top.hidden; btn.setAttribute('aria-expanded', !top.hidden); };
   document.onclick = e => { if(!e.target.closest('#topmenu')){ top.hidden = true; btn.setAttribute('aria-expanded','false'); } };
@@ -1102,6 +1127,39 @@ const GAMES = [
   {n:'World of Tanks Blitz', p:'net.wargaming.mobile.tanks', c:'#cd7f32', tag:'Танки'},
   {n:'Darling', p:'com.e_mod.darling', c:'#ff6b6b', tag:'Танцы'},
   {n:'MultiCraft', p:'com.multicraft.game', c:'#7a5a36', tag:'Мир'},
+  {n:'Squad Busters', p:'com.supercell.squad', c:'#f2b21b', tag:'Стратегия'},
+  {n:'Hay Day', p:'com.supercell.hayday', c:'#7cb342', tag:'Ферма'},
+  {n:'Boom Beach', p:'com.supercell.boombeach', c:'#2e7d8f', tag:'Стратегия'},
+  {n:'Mobile Legends', p:'com.mobile.legends', c:'#1e88e5', tag:'MOBA'},
+  {n:'Wild Rift', p:'com.riotgames.league.wildrift', c:'#c62828', tag:'MOBA'},
+  {n:'Teamfight Tactics', p:'com.riotgames.league.teamfighttactics', c:'#5e35b1', tag:'Автошахматы'},
+  {n:'Honkai: Star Rail', p:'com.HoYoverse.hkrpgoversea', c:'#3949ab', tag:'RPG'},
+  {n:'Zenless Zone Zero', p:'com.HoYoverse.Nap', c:'#37474f', tag:'Экшен'},
+  {n:'Wuthering Waves', p:'com.kurogame.wutheringwaves.global', c:'#00897b', tag:'Экшен'},
+  {n:'Tower of Fantasy', p:'com.levelinfinite.sgameGlobal', c:'#00acc1', tag:'RPG'},
+  {n:'Blue Archive', p:'com.nexon.bluearchive', c:'#42a5f5', tag:'RPG'},
+  {n:'Nikke', p:'com.proximabeta.nikke', c:'#ec407a', tag:'Шутер'},
+  {n:'Arknights', p:'com.YoStarEN.Arknights', c:'#455a64', tag:'Стратегия'},
+  {n:'Azur Lane', p:'com.YoStarEN.AzurLane', c:'#1e88e5', tag:'Шутер'},
+  {n:'Stumble Guys', p:'com.kitkagames.fallbuddies', c:'#ab47bc', tag:'Вечеринка'},
+  {n:'Subway Surfers', p:'com.kiloo.subwaysurf', c:'#ff9800', tag:'Бег'},
+  {n:'Asphalt 9', p:'com.gameloft.android.ANMP.GloftA9HM', c:'#d32f2f', tag:'Гонки'},
+  {n:'Real Racing 3', p:'com.ea.games.r3_row', c:'#c0ca33', tag:'Гонки'},
+  {n:'eFootball', p:'com.konami.pesam', c:'#1565c0', tag:'Футбол'},
+  {n:'Pokémon UNITE', p:'jp.pokemon.pokemonunite', c:'#fbc02d', tag:'MOBA'},
+  {n:'Diablo Immortal', p:'com.blizzard.diablo.immortal', c:'#6d4c41', tag:'RPG'},
+  {n:'Dead by Daylight', p:'com.bhvr.deadbydaylight', c:'#4e342e', tag:'Хоррор'},
+  {n:'Warzone Mobile', p:'com.activision.callofduty.warzone', c:'#37474f', tag:'Шутер'},
+  {n:'PUBG New State', p:'com.pubg.newstate', c:'#263238', tag:'Королевская битва'},
+  {n:'Free Fire MAX', p:'com.dts.freefireth', c:'#ff6d00', tag:'Королевская битва'},
+  {n:'Terraria', p:'com.and.games505.Terraria', c:'#8d6e63', tag:'Песочница'},
+  {n:'Blockman GO', p:'com.sandboxol.blockymods', c:'#66bb6a', tag:'Песочница'},
+  {n:'Pokémon GO', p:'com.nianticlabs.pokemongo', c:'#fdd835', tag:'AR'},
+  {n:'Sky: Дети света', p:'com.tgc.sky.android', c:'#26a69a', tag:'Приключение'},
+  {n:'Hearthstone', p:'com.blizzard.wtcg.hearthstone', c:'#a1887f', tag:'Карточная'},
+  {n:'Geometry Dash', p:'com.robtopx.geometryjump', c:'#5c6bc0', tag:'Аркада'},
+  {n:'Stardew Valley', p:'com.chucklefish.stardewvalley', c:'#8bc34a', tag:'Ферма'},
+  {n:'Identity V', p:'com.netease.idv.googleplay', c:'#5d4037', tag:'Хоррор'},
 ];
 const targetApp = () => GAMES.find(x => x.p === view.app) || null;
 function gameColor(g){
@@ -1121,6 +1179,115 @@ function lanOn(){
 // Выключить все туннели и встроенный WARP
 function setTunnelOffAll(){
   tunnels.forEach(t => { if(t.on) setTunnelOn(t.id, false); });
+}
+// ===== Сетевые помощники: код сервера, отклик, проверка IP, QR =====
+// Короткий код сервера: одинаковый на любом телефоне для одного туннеля.
+function serverCodeFor(t){
+  const p = t && t.peers && t.peers[0] || {};
+  const base = t ? `t:${t.name}|${p.pub||''}|${p.endpoint||''}` : 'warp:cloudflare';
+  let h = 2166136261 >>> 0;
+  for(let i=0;i<base.length;i++){ h ^= base.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '', x = h;
+  for(let i=0;i<6;i++){ s += A[x % 32]; x = Math.floor(x / 32); }
+  return s.slice(0,3) + '-' + s.slice(3);
+}
+const normCode = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]/g, '');
+function endpointHost(t){
+  const ep = (t && t.peers && t.peers[0] && t.peers[0].endpoint) || '';
+  if(!ep) return '';
+  const br = ep.match(/^\[([^\]]+)\](?::\d+)?$/);
+  if(br) return br[1];
+  const m = ep.match(/^([^:]+)(?::\d+)?$/);
+  return m ? m[1] : '';
+}
+// Оценка задержки до сервера по HTTP-пробе (точное ICMP/UDP-пинг в WebView недоступно).
+async function probeLatency(host, timeout = 1800){
+  if(!host) return null;
+  const t0 = performance.now();
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), timeout);
+  try{ await fetch('https://' + host + '/', { mode:'no-cors', cache:'no-store', signal: ctrl.signal }); }
+  catch(e){}
+  finally{ clearTimeout(to); }
+  const ms = Math.round(performance.now() - t0);
+  return ms < timeout ? ms : null;
+}
+// Проверка внешнего IP (кто вас видит). Данные запрашиваются у публичных сервисов.
+const NET_STORE = 'net.leak';
+function netState(){ try{ return JSON.parse(localStorage.getItem(NET_STORE)) || {}; }catch(e){ return {}; } }
+function netSave(o){ try{ localStorage.setItem(NET_STORE, JSON.stringify(o)); }catch(e){} }
+async function fetchPublicIp(timeout = 5000){
+  const j = async (url) => { const r = await fetch(url, {cache:'no-store'}); return await r.json(); };
+  const geo = [
+    async () => { const d = await j('https://get.geojs.io/v1/ip/geo.json');
+      if(d && d.ip) return {ip:d.ip, country:d.country||'', cc:d.country_code||'', isp:d.organization_name||''}; throw 0; },
+    async () => { const d = await j('https://free.freeipapi.com/api/v1/json');
+      if(d && d.ipAddress) return {ip:d.ipAddress, country:d.countryName||'', cc:d.countryCode||'', isp:''}; throw 0; },
+    async () => { const d = await j('https://ipwho.is/');
+      if(d && d.success && d.ip) return {ip:d.ip, country:d.country||'', cc:d.country_code||'', isp:(d.connection&&d.connection.isp)||''}; throw 0; }
+  ];
+  const guard = p => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(0), timeout))]);
+  try{ return await Promise.any(geo.map(t => guard(t()))); }catch(e){}
+  try{ const d = await guard((async () => { const r = await fetch('https://api.ipify.org?format=json', {cache:'no-store'}); return await r.json(); })());
+    if(d && d.ip) return {ip:d.ip, country:'', cc:'', isp:''};
+  }catch(e){}
+  return null;
+}
+// Поделиться кодом сервера и сверить с другом
+function openCodeSheet(){
+  const t = lanTargetTunnel();
+  const code = serverCodeFor(t);
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-wrap';
+  wrap.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">
+    <div class="grab"></div>
+    <h3>Код сервера</h3>
+    <p class="lead">Один и тот же код у вас и у друга — один сервер, и вы сможете играть в одной сети. Код не раскрывает ключи.</p>
+    <div style="text-align:center;margin:12px 0 18px">
+      <div class="g-code" style="font-size:34px">${code}</div>
+      <div style="color:var(--muted);font-size:12.5px;margin-top:6px">${t ? esc(t.name) : 'WARP (встроенный) — для игры в одной сети не подходит'}</div>
+    </div>
+    <div class="field"><label for="fr-code">Код друга</label>
+      <input id="fr-code" placeholder="например, K7Q-3M2" autocomplete="off" spellcheck="false">
+      <span class="err" id="fr-res" hidden></span></div>
+    <button type="button" class="small" id="fr-check" style="width:100%;margin-top:10px">Сверить</button>
+    <button type="button" class="cancel" id="fr-close" style="margin-top:8px">Закрыть</button>
+  </div>`;
+  document.body.appendChild(wrap);
+  document.documentElement.style.overflow = 'hidden';
+  const close = () => { wrap.remove(); document.documentElement.style.overflow = ''; };
+  wrap.querySelector('#fr-close').onclick = close;
+  wrap.onclick = e => { if(e.target === wrap) close(); };
+  wrap.querySelector('#fr-check').onclick = () => {
+    const v = normCode(wrap.querySelector('#fr-code').value);
+    const res = wrap.querySelector('#fr-res');
+    if(!v){ res.hidden = true; return; }
+    res.hidden = false;
+    if(v === normCode(code)){ res.style.color = 'var(--on)'; res.textContent = 'Коды совпадают — вы на одном сервере.'; }
+    else { res.style.color = 'var(--danger)'; res.textContent = 'Коды разные — вы на разных серверах.'; }
+  };
+}
+// Показать QR-код конфигурации туннеля (для переноса на другой телефон)
+function showQr(text, title){
+  if(typeof qrcode !== 'function'){ toast('QR-генератор недоступен'); return; }
+  let svg;
+  try{ const qr = qrcode(0, 'M'); qr.addData(text); qr.make(); svg = qr.createSvgTag({cellSize:4, margin:3, scalable:true}); }
+  catch(e){ toast('Не удалось построить QR'); return; }
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-wrap';
+  wrap.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" style="text-align:center">
+    <div class="grab"></div>
+    <h3>${esc(title || 'QR-код туннеля')}</h3>
+    <p class="lead">Отсканируйте код в приложении WireGuard на другом телефоне, чтобы перенести туннель.</p>
+    <div class="qr-box">${svg}</div>
+    <button type="button" class="cancel" id="qr-close" style="margin-top:12px">Закрыть</button>
+  </div>`;
+  document.body.appendChild(wrap);
+  document.documentElement.style.overflow = 'hidden';
+  const close = () => { wrap.remove(); document.documentElement.style.overflow = ''; };
+  wrap.querySelector('#qr-close').onclick = close;
+  wrap.onclick = e => { if(e.target === wrap) close(); };
 }
 function renderGames(){
   const box = $('#app');
@@ -1143,7 +1310,8 @@ function renderGames(){
         <div class="g-card">
           <div class="g-row"><span>Статус</span><b id="g-status">${lanOn() ? 'Ускорено' : 'Выключено'}</b></div>
           <div class="g-row"><span>Сервер</span><b id="g-server">${sel ? esc(sel.name) : 'WARP (встроенный)'}</b></div>
-          <div class="g-row"><span>Пинг</span><b id="g-ping">${lanOn() ? '–' : '—'}</b></div>
+          <div class="g-row"><span>Пинг</span><b id="g-ping" style="cursor:pointer;border-bottom:1px dotted var(--muted)">проверить</b></div>
+          <div class="g-row"><span>Код сервера</span><b id="g-code" class="g-code" style="cursor:pointer">${serverCodeFor(sel)}</b></div>
         </div>
         <div class="g-tuns">
           <div class="g-tuns-head">Туннель для игры</div>
@@ -1174,6 +1342,15 @@ function renderGames(){
     $('#g-to-list').onclick = () => go({name:'games'});
     $('#g-create-new').onclick = () => go({name:'lancreate', app:g.p});
     $('#g-choose-existing').onclick = () => go({name:'lanselect', app:g.p});
+    $('#g-code').onclick = () => openCodeSheet();
+    $('#g-ping').onclick = async () => {
+      const host = endpointHost(sel);
+      const el = $('#g-ping');
+      if(!host){ toast('У WARP нет адреса для проверки. Выберите свой туннель'); return; }
+      el.textContent = '…';
+      const ms = await probeLatency(host);
+      el.textContent = ms == null ? 'нет ответа' : '~' + ms + ' мс';
+    };
     box.querySelectorAll('.g-tun input[name="lant"]').forEach(inp => inp.onchange = () => {
       saveLanTunnel(inp.id === 'lan-warp' ? '' : (inp.value || '')); renderGames(); toast('Туннель для игры выбран');
     });
@@ -1191,18 +1368,49 @@ function renderGames(){
     <header class="gbar"><button class="iconbtn" id="g-home" aria-label="На главную">${ICON.back}</button>
       <h1 class="gtitle">Ускоритель игр</h1></header>
     <main class="gmain">
+      <div class="g-modebar">
+        <button type="button" data-mode="normal" class="${lanOn()?'':'on'}">Обычный</button>
+        <button type="button" data-mode="game" class="${lanOn()?'on':''}">Игровой режим</button>
+      </div>
       <p class="g-lead">Выберите игру и нажмите «Ускорить» — включится VPN для стабильного соединения без лагов.</p>
+      <input class="g-search" id="g-search" type="search" placeholder="Поиск игры" autocomplete="off" spellcheck="false">
       <div class="g-list">
         ${GAMES.map(x => `
-          <button type="button" class="g-item" data-p="${x.p}">
+          <button type="button" class="g-item" data-p="${x.p}" data-name="${esc(x.n.toLowerCase())} ${x.tag.toLowerCase()} ${x.p.toLowerCase()}">
             <span class="g-ico sm" style="background:${x.c}">${pIcon(x)}</span>
             <span class="g-mid"><b class="g-n">${esc(x.n)}</b><small>${x.tag}</small></span>
             <span class="g-go">Ускорить ›</span>
           </button>`).join('')}
       </div>
+      <div class="g-none" id="g-none" hidden>Ничего не найдено — попробуйте другое название</div>
     </main>`;
   $('#g-home').onclick = () => go({name:'home'});
+  box.querySelectorAll('.g-modebar [data-mode]').forEach(b => b.onclick = () => {
+    if(b.dataset.mode === 'game'){
+      if(!lanOn()){
+        const t = lanTargetTunnel();
+        if(t) setTunnelOn(t.id, true);
+        else { toast('Сначала выберите туннель в карточке игры'); renderGames(); return; }
+      }
+      toast('Игровой режим включён');
+    } else {
+      setMainOn(false); setTunnelOffAll();
+      toast('Обычный режим — ускорение выключено');
+    }
+    renderGames();
+  });
   box.querySelectorAll('.g-item').forEach(el => el.onclick = () => go({name:'games', app:el.dataset.p}));
+  const gs = $('#g-search');
+  if(gs) gs.oninput = () => {
+    const q = gs.value.trim().toLowerCase();
+    let shown = 0;
+    box.querySelectorAll('.g-item').forEach(el => {
+      const ok = !q || el.dataset.name.includes(q);
+      el.style.display = ok ? '' : 'none';
+      if(ok) shown++;
+    });
+    const none = $('#g-none'); if(none) none.hidden = shown > 0;
+  };
 }
 // Выбор существующего VPN-туннеля для ускорения игры
 function renderLanSelect(){
@@ -1215,6 +1423,7 @@ function renderLanSelect(){
       <h1 class="gtitle">${g ? 'Туннель — ' + esc(g.n) : 'Туннель для ускорения'}</h1></header>
     <main class="gmain">
       <p class="g-tuns-hint" style="margin:0 0 14px">Выберите один туннель — игра пойдёт через него. Чтобы играть с другом в одну сеть (например, Minecraft), оба включите один и тот же туннель на одном сервере.</p>
+      <button type="button" class="g-newtun" id="ls-speed" style="margin-bottom:10px">Автовыбор по отклику</button>
       <div class="g-tun-list">
         <label class="g-tun ${!sel?'sel':''}">
           <input type="radio" name="lant" id="ls-warp" ${!sel?'checked':''}>
@@ -1225,7 +1434,7 @@ function renderLanSelect(){
           <label class="g-tun ${sel && t.id===sel.id ? 'sel':''}">
             <input type="radio" name="lant" value="${t.id}" data-id="${t.id}" ${sel && t.id===sel.id ? 'checked':''}>
             <span class="g-tun-name">${esc(t.name)}</span>
-            <span class="g-tun-tag">${esc(t.peers && t.peers[0] && t.peers[0].endpoint ? t.peers[0].endpoint : 'свой сервер')}</span>
+            <span class="g-tun-tag" data-ping="${t.id}">${esc(t.peers && t.peers[0] && t.peers[0].endpoint ? t.peers[0].endpoint : 'свой сервер')}</span>
           </label>`).join('')}
       </div>
       <button type="button" class="g-newtun" id="ls-create">+ Создать новый туннель</button>
@@ -1233,6 +1442,26 @@ function renderLanSelect(){
   const back = () => g ? go({name:'games', app:g.p}) : go({name:'games'});
   $('#ls-back').onclick = back;
   $('#ls-create').onclick = () => go({name:'lancreate', app:g ? g.p : null});
+  $('#ls-speed').onclick = async () => {
+    const btn = $('#ls-speed');
+    const list = tunnels.filter(t => endpointHost(t));
+    if(!list.length){ toast('У сохранённых туннелей нет адреса сервера'); return; }
+    btn.disabled = true; btn.textContent = 'Проверяю…';
+    const results = await Promise.all(list.map(async t => ({ t, ms: await probeLatency(endpointHost(t)) })));
+    results.forEach(r => {
+      const el = document.querySelector(`[data-ping="${r.t.id}"]`);
+      if(el) el.textContent = r.ms == null ? 'нет ответа' : '~' + r.ms + ' мс';
+    });
+    const ok = results.filter(r => r.ms != null).sort((a, b) => a.ms - b.ms);
+    btn.disabled = false; btn.textContent = 'Автовыбор по отклику';
+    if(ok.length){
+      saveLanTunnel(ok[0].t.id);
+      toast('Выбран ' + ok[0].t.name + ' · ~' + ok[0].ms + ' мс');
+      go(g ? {name:'games', app:g.p} : {name:'lanselect'});
+    } else {
+      toast('Серверы не ответили — выберите вручную');
+    }
+  };
   box.querySelectorAll('.g-tun input[name="lant"]').forEach(inp => inp.onchange = () => {
     saveLanTunnel(inp.id === 'ls-warp' ? '' : (inp.value || ''));
     toast('Туннель для игры выбран');
@@ -1310,6 +1539,55 @@ function renderLanCreate(){
     tunnels.push(t); save(); saveLanTunnel(t.id);
     toast('Туннель создан и выбран');
     back();
+  };
+}
+// Проверка внешнего IP: какой адрес и страну видят сайты
+function renderNetCheck(){
+  const box = $('#app');
+  document.title = 'Проверка IP';
+  const st = netState();
+  const vpnNow = () => lanOn() || main.on;
+  box.innerHTML = `
+    <header class="gbar"><button class="iconbtn" id="nc-back" aria-label="На главную">${ICON.back}</button>
+      <h1 class="gtitle">Проверка IP</h1></header>
+    <main class="gmain">
+      <p class="g-tuns-hint" style="margin:0 0 14px">Здесь видно, какой IP и страну видят сайты. Включите VPN и проверьте: IP должен измениться. Если он совпал с домашним, хотя VPN включён — возможна утечка.</p>
+      <div class="g-card">
+        <div class="g-row"><span>IP-адрес</span><b id="nc-ip">${st.ip ? esc(st.ip) : '—'}</b></div>
+        <div class="g-row"><span>Страна</span><b id="nc-country">${st.country ? esc(st.country) : '—'}</b></div>
+        <div class="g-row"><span>Провайдер</span><b id="nc-isp">${st.isp ? esc(st.isp) : '—'}</b></div>
+        <div class="g-row"><span>VPN</span><b id="nc-vpn">${vpnNow() ? 'включён' : 'выключен'}</b></div>
+      </div>
+      <p class="g-tuns-hint" id="nc-note" style="margin:12px 0"></p>
+      <button type="button" class="g-boost" id="nc-run">Проверить</button>
+      <p class="g-tuns-hint" style="margin:12px 0 0;font-size:11.5px">Запрос идёт на публичный сервис определения IP. Ключи и настройки туннелей не передаются.</p>
+    </main>`;
+  const note = () => {
+    const s = netState();
+    const el = $('#nc-note'); if(!el) return;
+    if(!s.ip){ el.textContent = 'Проверьте при выключенном VPN — запомним домашний IP. Потом включите VPN и проверьте снова.'; return; }
+    const on = vpnNow();
+    if(s.base && on && s.ip === s.base.ip) el.textContent = 'IP совпадает с домашним, хотя VPN включён — возможна утечка. Убедитесь, что туннель подключён.';
+    else if(s.base && !on) el.textContent = 'Это ваш домашний IP (VPN выключен).';
+    else if(s.base) el.textContent = 'IP отличается от домашнего — трафик идёт через VPN.';
+    else el.textContent = 'IP получен. Включите VPN и проверьте ещё раз, чтобы сравнить с домашним.';
+  };
+  note();
+  $('#nc-back').onclick = () => go({name:'home'});
+  $('#nc-run').onclick = async () => {
+    const btn = $('#nc-run'); btn.disabled = true; btn.textContent = 'Проверяю…';
+    const r = await fetchPublicIp();
+    btn.disabled = false; btn.textContent = 'Проверить';
+    if(!r){ toast('Не удалось получить IP — проверьте интернет'); return; }
+    const s = netState(); const on = vpnNow();
+    const next = { ip:r.ip, country:r.country, isp:r.isp, base:s.base };
+    if(!on) next.base = { ip:r.ip, country:r.country };
+    netSave(next);
+    $('#nc-ip').textContent = r.ip;
+    $('#nc-country').textContent = r.country || '—';
+    $('#nc-isp').textContent = r.isp || '—';
+    $('#nc-vpn').textContent = on ? 'включён' : 'выключен';
+    note();
   };
 }
 function appIcon(a){
@@ -1897,7 +2175,9 @@ function renderDetail(){
       ${(t.peers||[]).length?'':'<p class="hint" style="margin:-8px 4px 22px">Пиров нет. Без пира туннель никуда не подключится — добавьте его через «Изменить».</p>'}
       <div class="section"><h2>Конфигурация</h2>
         <pre class="conf" id="conf">${confHtml(t)}</pre>
-        <div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="small" id="cp-conf">Копировать конфиг</button></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px">
+          <button class="small" id="qr-conf">QR-код</button>
+          <button class="small" id="cp-conf">Копировать конфиг</button></div>
       </div>
     </main>`;
   $('#back').onclick = () => go({name:'list'});
@@ -1906,6 +2186,7 @@ function renderDetail(){
   $('#dsw').onchange = e => setTunnelOn(t.id, e.target.checked);
   $('#cp-pub').onclick = () => copy(pub, $('#d-pub'));
   $('#cp-conf').onclick = () => copy(confText(t), $('#conf'));
+  $('#qr-conf').onclick = () => showQr(confText(t), 'QR-код: ' + t.name);
 }
 
 function copy(text, el){
