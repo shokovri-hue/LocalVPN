@@ -241,6 +241,8 @@ main.start{min-height:100%;box-sizing:border-box;display:flex;flex-direction:col
 .start-icon.proxy:hover{box-shadow:0 22px 46px color-mix(in srgb,var(--brand2) 42%,transparent)}
 .start-icon.games{background:linear-gradient(145deg,#ff6b35,#f42f50);box-shadow:0 18px 40px color-mix(in srgb,#f42f50 40%,transparent)}
 .start-icon.games:hover{box-shadow:0 22px 46px color-mix(in srgb,#f42f50 48%,transparent)}
+.start-icon.bot{background:linear-gradient(145deg,#5b6bff,#a855f7);box-shadow:0 18px 40px color-mix(in srgb,#a855f7 40%,transparent)}
+.start-icon.bot:hover{box-shadow:0 22px 46px color-mix(in srgb,#a855f7 48%,transparent)}
 .start-brand{display:flex;flex-direction:column;align-items:center;gap:12px}
 .start-icon{width:128px;height:128px;border-radius:34px;background:var(--brand);display:grid;place-items:center;border:0;padding:0;cursor:pointer;
   box-shadow:0 18px 40px color-mix(in srgb,var(--brand) 35%,transparent);transition:transform .12s,box-shadow .2s}
@@ -314,6 +316,9 @@ main.start{min-height:100%;box-sizing:border-box;display:flex;flex-direction:col
 .g-tun-tag{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
 .g-newtun{width:100%;border:1px dashed var(--line);border-radius:12px;padding:11px;cursor:pointer;font:700 14px var(--display);color:var(--brand);background:transparent;transition:background .12s}
 .g-newtun:hover{background:color-mix(in srgb,var(--brand) 8%,transparent)}
+/* Словарный бот */
+.b-frame{flex:1 1 auto;position:relative;min-height:0;height:calc(100vh - 64px)}
+.b-frame iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--bg)}
 .paddr{margin-top:12px;width:min(340px,100%);box-sizing:border-box;text-align:left;padding:10px 12px;
   background:var(--surface);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;gap:6px}
 .paddr-head{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
@@ -605,7 +610,7 @@ window.appBack = () => {
   const open = ['#menu','#topmenu'].map(s=>$(s)).find(m=>m && !m.hidden);
   if(open){ open.hidden = true; return true; }
   if(view.name === 'home') return false;
-  if(view.name === 'list' || view.name === 'proxy' || view.name === 'games'){ go({name:'home'}); return true; }
+  if(view.name === 'list' || view.name === 'proxy' || view.name === 'games' || view.name === 'bot'){ go({name:'home'}); return true; }
   const back = $('#back'); if(back){ back.click(); return true; }
   go({name:'list'}); return true;
 };
@@ -856,6 +861,7 @@ function render(){
   else if(view.name==='proxy-faq') renderProxyFaq();
   else if(view.name==='addrport') renderAddrPort();
   else if(view.name==='games') renderGames();
+  else if(view.name==='bot') renderBot();
 }
 
 function powerHtml(){
@@ -1046,11 +1052,25 @@ function renderHome(){
       </button>
       <h1 class="start-title">LAN-ускоритель</h1>
       </div>
+      <div class="start-app">
+      <button type="button" class="start-icon bot" id="start-bot" aria-label="Открыть словарный бот">
+        <svg viewBox="0 0 24 24" width="64" height="64" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="7" y="2.5" width="10" height="7" rx="2"/>
+          <rect x="4.5" y="8.5" width="15" height="12" rx="2.6"/>
+          <path d="M10 5h4"/>
+          <circle cx="9" cy="14" r="1.1" fill="#fff" stroke="none"/>
+          <circle cx="15" cy="14" r="1.1" fill="#fff" stroke="none"/>
+          <path d="M9 17.5h6"/>
+        </svg>
+      </button>
+      <h1 class="start-title">Словарный бот</h1>
+      </div>
       </div>
     </main>`;
   $('#start-open').onclick = () => { go({name:'list'}); adMoment(); };
   $('#start-proxy').onclick = () => { go({name:'proxy'}); adMoment(); };
   $('#start-games').onclick = () => { go({name:'games'}); adMoment(); };
+  $('#start-bot').onclick = () => { go({name:'bot'}); adMoment(); };
   const top = $('#topmenu'), btn = $('#home-menu');
   btn.onclick = e => { e.stopPropagation(); top.hidden = !top.hidden; btn.setAttribute('aria-expanded', !top.hidden); };
   document.onclick = e => { if(!e.target.closest('#topmenu')){ top.hidden = true; btn.setAttribute('aria-expanded','false'); } };
@@ -1182,6 +1202,29 @@ function appIcon(a){
 function pIcon(g){
   const ch = g.n[0] || '?';
   return `<span>${esc(ch)}</span>`;
+}
+
+// ===== Словарный бот =====
+// Открывает самодостаточный словарный бот из assets (app/src/main/assets/bot.html) в iframe.
+function botUrl(){
+  if(NATIVE) return 'https://appassets.androidplatform.net/assets/bot.html';
+  // В браузере (проверка) подключаем бота из соседней папки
+  return 'bot.html';
+}
+function renderBot(){
+  const box = $('#app');
+  document.title = 'Словарный бот';
+  box.innerHTML = `
+    <header class="gbar"><button class="iconbtn" id="b-home" aria-label="На главную">${ICON.back}</button>
+      <h1 class="gtitle">Словарный бот</h1></header>
+    <div class="b-frame">
+      <iframe id="b-iframe" src="${botUrl()}" title="Словарный бот" sandbox="allow-scripts allow-same-origin">
+      </iframe>
+    </div>`;
+  $('#b-home').onclick = () => go({name:'home'});
+  $('#b-iframe').onload = () => {
+    try{ const w = $('#b-iframe').contentWindow; if(w && w.focus) w.focus(); }catch(e){}
+  };
 }
 
 // ===== LocalProxy =====
