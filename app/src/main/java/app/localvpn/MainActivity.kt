@@ -326,6 +326,17 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun getVersion(): String = Updater.versionName(this@MainActivity)
 
+        /** Модель телефона и версия системы — для экрана «Диагностика». */
+        @JavascriptInterface
+        fun deviceInfo(): String = JSONObject()
+            .put("manufacturer", Build.MANUFACTURER)
+            .put("model", Build.MODEL)
+            .put("device", Build.DEVICE)
+            .put("os", "Android " + Build.VERSION.RELEASE)
+            .put("sdk", Build.VERSION.SDK_INT)
+            .put("app", Updater.versionName(this@MainActivity))
+            .toString()
+
         @JavascriptInterface
         fun getUpdateState(): String = Updater.state()
 

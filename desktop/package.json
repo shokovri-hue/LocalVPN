@@ -1,0 +1,49 @@
+{
+  "name": "localvpn-desktop",
+  "version": "1.0.39",
+  "description": "LocalVPN for Windows",
+  "main": "main.js",
+  "author": "LocalVPN",
+  "license": "GPL-3.0",
+  "scripts": {
+    "sync": "node sync-ui.js",
+    "start": "npm run sync && electron .",
+    "dist": "node set-version.js && npm run sync && electron-builder --win",
+    "sync-version": "node set-version.js"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.localvpn.desktop",
+    "productName": "LocalVPN",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "proxy.js",
+      "ui/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "LocalVPN"
+    }
+  }
+}

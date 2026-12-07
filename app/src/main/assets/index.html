@@ -262,11 +262,14 @@ main.start{min-height:100%;box-sizing:border-box;display:flex;flex-direction:col
 .start-icon.bot:hover{box-shadow:0 22px 46px color-mix(in srgb,#a855f7 48%,transparent)}
 .start-icon.netcheck{background:linear-gradient(145deg,#0ea5e9,#2563eb);box-shadow:0 18px 40px color-mix(in srgb,#2563eb 40%,transparent)}
 .start-icon.netcheck:hover{box-shadow:0 22px 46px color-mix(in srgb,#2563eb 48%,transparent)}
+.start-icon.pc{background:linear-gradient(145deg,#14b8a6,#0f766e);box-shadow:0 18px 40px color-mix(in srgb,#0f766e 40%,transparent)}
+.start-icon.pc:hover{box-shadow:0 22px 46px color-mix(in srgb,#0f766e 48%,transparent)}
 .g-modebar{display:flex;gap:6px;margin:2px 0 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:6px}
 .g-modebar button{flex:1;border:0;background:transparent;color:var(--muted);font:700 14px var(--display);padding:10px;border-radius:10px;cursor:pointer}
 .g-modebar button.on{background:linear-gradient(145deg,#ff6b35,#f42f50);color:#fff}
 .g-search{width:100%;box-sizing:border-box;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:12px;padding:12px 14px;font:14px var(--display);margin:0 0 12px}
 .g-none{color:var(--muted);text-align:center;padding:24px 12px;font-size:14px}
+.pc-steps{font-size:13px;line-height:1.55;color:var(--fg);margin-top:12px}
 .g-code{font:800 16px var(--mono);letter-spacing:.12em}
 .qr-box{background:#fff;border-radius:14px;padding:12px;margin:14px auto 4px;display:inline-block;max-width:100%}
 .qr-box svg{width:100%;height:auto;max-width:320px;display:block}
@@ -278,6 +281,11 @@ main.start{min-height:100%;box-sizing:border-box;display:flex;flex-direction:col
 .start-icon:active{transform:scale(.95)}
 .start-icon .shield{fill:#fff}
 .start-icon .check{stroke:var(--brand)}
+.desk .start-apps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 20px;justify-items:center;width:100%}
+.desk .start-icon{width:184px;height:184px;border-radius:48px}
+.desk .start-icon svg{width:124px;height:124px}
+.desk .start-title{font-size:30px;white-space:nowrap}
+.desk .start-app{gap:16px;align-items:center;text-align:center}
 .start-title{margin:0;font-size:34px;font-weight:800;letter-spacing:-.02em}
 .start-tag{margin:0;max-width:30ch;color:var(--muted);font-size:15px;line-height:1.5;text-wrap:balance}
 .start-status{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:99px;font-weight:700;font-size:14px;
@@ -540,6 +548,10 @@ const APPS = [
 ];
 // ===== Мост к Android-приложению (в браузере window.Android нет, всё работает как раньше) =====
 const NATIVE = window.Android || null;
+const IS_DESK = !!(NATIVE && NATIVE.platform);
+try{ if(IS_DESK) document.documentElement.classList.add('desk'); }catch(e){}
+let ENGINE = null;
+try{ if(NATIVE && typeof NATIVE.engine === 'function') ENGINE = JSON.parse(NATIVE.engine()); }catch(e){}
 let installedApps = null; // в приложении — реальный список установленных программ
 function srcApps(){
   if(!NATIVE) return APPS;
@@ -610,6 +622,8 @@ window.onTunnelState = (running, error) => {
   if(running.length && !anyOn()) upSince = Date.now();
   tunnels.forEach(x => { x.pending = false; x.on = running.includes(x.name); });
   main.pending = false; main.on = running.includes(MAIN_NAME);
+  if(error) diagSet('tunnel', { msg: error, at: Date.now() });
+  else if(running.length) diagSet('tunnel', undefined);
   save(); render();
   if(error) toast(error); else { toast(running.length ? 'VPN подключён' : 'VPN отключён'); adMoment(); }
 };
@@ -643,6 +657,8 @@ window.appBack = () => {
   if(view.name === 'lanselect'){ go(view.app ? {name:'games', app:view.app} : {name:'games'}); return true; }
   if(view.name === 'lancreate'){ go(view.app ? {name:'games', app:view.app} : {name:'lanselect'}); return true; }
   if(view.name === 'netcheck'){ go({name:'home'}); return true; }
+  if(view.name === 'pc'){ go({name:'home'}); return true; }
+  if(view.name === 'diag'){ go({name:'home'}); return true; }
   if(view.name === 'list' || view.name === 'proxy' || view.name === 'games' || view.name === 'bot'){ go({name:'home'}); return true; }
   const back = $('#back'); if(back){ back.click(); return true; }
   go({name:'list'}); return true;
@@ -897,6 +913,8 @@ function render(){
   else if(view.name==='lanselect') renderLanSelect();
   else if(view.name==='lancreate') renderLanCreate();
   else if(view.name==='netcheck') renderNetCheck();
+  else if(view.name==='pc') renderPc();
+  else if(view.name==='diag') renderDiag();
   else if(view.name==='bot') renderBot();
 }
 
@@ -942,6 +960,8 @@ function getWarp(target){
 }
 window.onWarpResult = (data, error) => {
   warpBusy = false;
+  if(error) diagSet('warp', { msg: error, at: Date.now() });
+  else diagSet('warp', undefined);
   if(warpFor === 'proxy'){
     pkeyBusy = false;
     const start = autoProxy; autoProxy = false;
@@ -1050,6 +1070,7 @@ function renderHome(){
     <div class="topmenu left" id="topmenu" hidden>
       <button id="h-upd">${ICON.refresh} Проверить обновления<span class="ver">${esc(versionLabel())}</span></button>
       <button id="h-bak">${ICON.save} Резервная копия</button>
+      <button id="h-diag">${ICON.help} Диагностика</button>
     </div>
     <main class="start">
       <div class="start-apps">
@@ -1111,6 +1132,16 @@ function renderHome(){
       </button>
       <h1 class="start-title">Проверка IP</h1>
       </div>
+      <div class="start-app">
+      <button type="button" class="start-icon pc" id="start-pc" aria-label="VPN для компьютера">
+        <svg viewBox="0 0 24 24" width="64" height="64" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2.5" y="4.5" width="19" height="12" rx="2"/>
+          <path d="M2.5 16.5h19"/>
+          <path d="M8 19.5h8"/>
+        </svg>
+      </button>
+      <h1 class="start-title">Для компьютера</h1>
+      </div>
       </div>
     </main>`;
   $('#start-open').onclick = () => { go({name:'list'}); adMoment(); };
@@ -1118,11 +1149,17 @@ function renderHome(){
   $('#start-games').onclick = () => { go({name:'games'}); adMoment(); };
   $('#start-bot').onclick = () => { go({name:'bot'}); adMoment(); };
   $('#start-net').onclick = () => { go({name:'netcheck'}); adMoment(); };
+  $('#start-pc').onclick = () => { go({name:'pc'}); adMoment(); };
   const top = $('#topmenu'), btn = $('#home-menu');
   btn.onclick = e => { e.stopPropagation(); top.hidden = !top.hidden; btn.setAttribute('aria-expanded', !top.hidden); };
   document.onclick = e => { if(!e.target.closest('#topmenu')){ top.hidden = true; btn.setAttribute('aria-expanded','false'); } };
   $('#h-upd').onclick = () => { top.hidden = true; checkUpdatesNow(); };
   $('#h-bak').onclick = () => { top.hidden = true; backupMenu(); };
+  $('#h-diag').onclick = () => { top.hidden = true; go({name:'diag'}); };
+  // На компьютере раздел «Для компьютера» не нужен — это уже компьютер
+  if(NATIVE && NATIVE.platform){
+    document.querySelectorAll('#start-pc').forEach(b => b.closest('.start-app')?.remove());
+  }
 }
 
 // ===== Ускоритель игр =====
@@ -1608,6 +1645,127 @@ function renderNetCheck(){
     note();
   };
 }
+// VPN для компьютера: конфиг WireGuard для ПК + прокси по Wi-Fi
+function renderPc(){
+  const box = $('#app');
+  document.title = 'VPN для компьютера';
+  const hasWarp = !!main.priv;
+  let selId = view.pcId || '';
+  if(!selId){ try{ selId = localStorage.getItem('pc.tunnel') || ''; }catch(e){} }
+  if(selId !== MAIN_NAME && !tunnels.some(t => t.id === selId)) selId = tunnels[0] ? tunnels[0].id : (hasWarp ? MAIN_NAME : '');
+  const confOf = id => id === MAIN_NAME ? mainConf() : (() => { const t = tunnels.find(x => x.id === id); return t ? confText(t) : ''; })();
+  const labelOf = id => id === MAIN_NAME ? 'WARP (встроенный)' : ((tunnels.find(x => x.id === id) || {}).name || '—');
+  const conf = confOf(selId);
+  const options = tunnels.map(t => `
+    <label class="g-tun ${selId===t.id?'sel':''}">
+      <input type="radio" name="pct" value="${t.id}" ${selId===t.id?'checked':''}>
+      <span class="g-tun-name">${esc(t.name)}</span>
+      <span class="g-tun-tag">${esc(t.peers && t.peers[0] && t.peers[0].endpoint ? t.peers[0].endpoint : 'свой сервер')}</span>
+    </label>`).join('') + (hasWarp ? `
+    <label class="g-tun ${selId===MAIN_NAME?'sel':''}">
+      <input type="radio" name="pct" value="${MAIN_NAME}" ${selId===MAIN_NAME?'checked':''}>
+      <span class="g-tun-name">WARP (встроенный)</span>
+      <span class="g-tun-tag">бесплатный</span>
+    </label>` : '');
+  box.innerHTML = `
+    <header class="gbar"><button class="iconbtn" id="pc-back" aria-label="На главную">${ICON.back}</button>
+      <h1 class="gtitle">VPN для компьютера</h1></header>
+    <main class="gmain">
+      <p class="g-tuns-hint" style="margin:0 0 16px">Компьютер сможет выходить в интернет через тот же сервер, что и телефон. Выберите удобный способ.</p>
+      <div class="section"><h2>Способ 1 — WireGuard на компьютере</h2>
+        <div class="card">
+          <p class="g-tuns-hint" style="margin:8px 0 12px">Настоящий VPN: через туннель пойдёт весь трафик компьютера.</p>
+          ${options ? `<div class="g-tun-list">${options}</div>` : `<div class="g-none" style="padding:12px 0">Туннелей нет.<div><button type="button" class="small" id="pc-create" style="margin-top:10px">Создать туннель</button></div></div>`}
+          ${conf ? `<textarea id="pc-conf" readonly spellcheck="false" style="width:100%;box-sizing:border-box;min-height:150px;font:12px var(--mono);background:var(--field);color:var(--fg);border:1px solid var(--line);border-radius:9px;padding:10px;resize:vertical">${esc(conf)}</textarea>
+            <div style="display:flex;gap:8px;margin-top:10px">
+              <button type="button" class="small" id="pc-copy" style="flex:1">Копировать конфиг</button>
+              <button type="button" class="small" id="pc-qr">QR</button>
+            </div>` : ''}
+          <div class="pc-steps">
+            <b>Windows:</b> установите WireGuard с wireguard.com → «Добавить туннель» → «Импорт из файла» → выберите файл .conf → «Подключить».<br>
+            <b>macOS:</b> установите WireGuard из App Store → «Импорт из файла» → «Подключить».
+          </div>
+          <p class="g-tuns-hint" style="font-size:12px;margin:10px 0 0">Скопируйте текст и сохраните как файл с расширением .conf (в Блокноте тип файла — «Все файлы»). Не подключайте телефон и компьютер с одним ключом одновременно — сервер может разорвать соединение.</p>
+        </div>
+      </div>
+      <div class="section"><h2>Способ 2 — прокси по Wi-Fi</h2>
+        <div class="card">
+          <p class="g-tuns-hint" style="margin:8px 0 12px">Без установки: телефон раздаёт прокси по Wi-Fi, компьютер ходит через него. Работает только для программ, где вы укажете прокси. Прокси и VPN на телефоне одновременно не работают.</p>
+          <button type="button" class="small" id="pc-proxy">Открыть LocalProxy</button>
+        </div>
+      </div>
+    </main>`;
+  $('#pc-back').onclick = () => go({name:'home'});
+  const createBtn = $('#pc-create'); if(createBtn) createBtn.onclick = () => go({name:'edit', id:null});
+  box.querySelectorAll('input[name="pct"]').forEach(inp => inp.onchange = () => {
+    const id = inp.value;
+    try{ localStorage.setItem('pc.tunnel', id); }catch(e){}
+    view.pcId = id;
+    box.querySelectorAll('.g-tun').forEach(l => l.classList.remove('sel'));
+    inp.closest('.g-tun').classList.add('sel');
+    const ta = $('#pc-conf'); if(ta) ta.value = confOf(id);
+  });
+  const copyBtn = $('#pc-copy'); if(copyBtn) copyBtn.onclick = () => copy($('#pc-conf').value, $('#pc-conf'));
+  const qrBtn = $('#pc-qr'); if(qrBtn) qrBtn.onclick = () => {
+    const cur = box.querySelector('input[name="pct"]:checked');
+    showQr($('#pc-conf').value, 'QR: ' + labelOf(cur ? cur.value : selId));
+  };
+  $('#pc-proxy').onclick = () => go({name:'proxy'});
+}
+// ===== Диагностика =====
+function diagGet(){ try{ return JSON.parse(localStorage.getItem('diag.v1')) || {}; }catch(e){ return {}; } }
+function diagSet(k, v){
+  const d = diagGet();
+  if(v === undefined) delete d[k]; else d[k] = v;
+  try{ localStorage.setItem('diag.v1', JSON.stringify(d)); }catch(e){}
+}
+function diagDevice(){
+  try{ if(NATIVE && typeof NATIVE.deviceInfo === 'function') return JSON.parse(NATIVE.deviceInfo()) || {}; }catch(e){}
+  return {};
+}
+function renderDiag(){
+  const box = $('#app');
+  document.title = 'Диагностика';
+  const d = diagDevice();
+  const last = diagGet();
+  let running = [];
+  try{ running = NATIVE ? JSON.parse(NATIVE.getRunning()) : []; }catch(e){}
+  const fmt = ts => ts ? new Date(ts).toLocaleString('ru-RU') : '—';
+  const line = (label, e) => e ? `${label}: ${e.msg} (${fmt(e.at)})` : `${label}: нет`;
+  const report = [
+    'LocalVPN — диагностика',
+    'Версия: ' + (NATIVE && NATIVE.getVersion ? NATIVE.getVersion() : '—'),
+    'Устройство: ' + ([d.manufacturer, d.model].filter(Boolean).join(' ') || '—'),
+    'Система: ' + (d.os || d.android || '—') + (d.sdk ? ' (SDK ' + d.sdk + ')' : ''),
+    IS_DESK ? 'Движок: ' + (ENGINE ? ENGINE.kind : '—') : '',
+    'Туннелей сохранено: ' + tunnels.length + '; включён: ' + (running.join(', ') || 'нет'),
+    'Режим: ' + (route.mode === 'app' ? 'только ' + route.app.n : 'весь трафик'),
+    line('Последняя ошибка VPN', last.tunnel),
+    line('Последняя ошибка WARP', last.warp),
+    line('Последняя ошибка прокси', last.proxy),
+    'Проверено: ' + fmt(Date.now()),
+  ].filter(Boolean).join('\n');
+  box.innerHTML = `
+    <header class="gbar"><button class="iconbtn" id="dg-back" aria-label="На главную">${ICON.back}</button>
+      <h1 class="gtitle">Диагностика</h1></header>
+    <main class="gmain">
+      <div class="g-card">
+        <div class="g-row"><span>Версия</span><b>${esc(NATIVE && NATIVE.getVersion ? NATIVE.getVersion() : '—')}</b></div>
+        <div class="g-row"><span>Устройство</span><b>${esc([d.manufacturer, d.model].filter(Boolean).join(' ') || '—')}</b></div>
+        <div class="g-row"><span>Система</span><b>${esc((d.os || d.android || '—') + (d.sdk ? ' · SDK ' + d.sdk : ''))}</b></div>
+        <div class="g-row"><span>Туннелей</span><b>${tunnels.length}${running.length ? ' · включён ' + esc(running.join(', ')) : ''}</b></div>
+      </div>
+      <p class="g-tuns-hint" style="margin:12px 0">Последние ошибки подключения. Нажмите «Скопировать» и пришлите текст разработчику.</p>
+      <textarea id="dg-text" readonly spellcheck="false" style="width:100%;box-sizing:border-box;min-height:190px;font:12px var(--mono);background:var(--field);color:var(--fg);border:1px solid var(--line);border-radius:9px;padding:10px;resize:vertical">${esc(report)}</textarea>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button type="button" class="small" id="dg-copy" style="flex:1">Скопировать</button>
+        <button type="button" class="small" id="dg-refresh">Обновить</button>
+      </div>
+    </main>`;
+  $('#dg-back').onclick = () => go({name:'home'});
+  $('#dg-copy').onclick = () => copy($('#dg-text').value, $('#dg-text'));
+  $('#dg-refresh').onclick = () => renderDiag();
+}
 function appIcon(a){
   return `<svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
     <rect x="3" y="5" width="18" height="14" rx="2.6"/><path d="M3 9h18"/><rect x="10" y="12" width="4" height="5" rx="1"/></svg>`;
@@ -1682,7 +1840,7 @@ function proxyOptions(){
 }
 const nativeProxy = () => NATIVE && typeof NATIVE.setProxy === 'function';
 function setPmainOn(on){
-  if(on && !pmain.priv){ autoProxy = true; getWarp('proxy'); return; } // ключ создаётся сам, затем прокси запустится
+  if(on && !pmain.priv && !IS_DESK){ autoProxy = true; getWarp('proxy'); return; } // ключ создаётся сам, затем прокси запустится
   if(NATIVE && !nativeProxy()){ toast('Запуск прокси появится в следующей версии приложения'); return; }
   if(!NATIVE){
     pmain.on = on; render();
@@ -1695,6 +1853,8 @@ function setPmainOn(on){
 window.onProxyState = (up, error) => {
   if(up && !pmain.on) pupSince = Date.now();
   pmain.pending = false; pmain.on = !!up; render();
+  if(error) diagSet('proxy', { msg: error, at: Date.now() });
+  else if(up) diagSet('proxy', undefined);
   if(error) toast(error); else { toast(up ? 'Прокси запущен' : 'Прокси остановлен'); adMoment(); }
 };
 function lanAddress(){
@@ -1703,9 +1863,9 @@ function lanAddress(){
 }
 
 function proxyAddrHtml(){
-  if(!pmain.priv) return '';
+  if(!pmain.priv && !IS_DESK) return '';
   const lan = lanAddress();
-  const host = pmain.share ? (lan || 'IP-телефона') : '127.0.0.1';
+  const host = pmain.share ? (lan || (IS_DESK ? 'IP-компьютера' : 'IP-телефона')) : '127.0.0.1';
   const row = (label, value, id, mono = true) => `
       <div class="paddr-row"><span class="paddr-k">${label}</span>
         <code class="paddr-v${mono ? '' : ' plain'}" id="${id}">${esc(value)}</code>
@@ -1717,9 +1877,11 @@ function proxyAddrHtml(){
       ${pmain.share ? row('Логин', pmain.user, 'pa-user') + row('Пароль', pmain.pass, 'pa-pass') : ''}
       <div class="paddr-share">
         <div><b>Раздать по Wi-Fi</b><span>${pmain.share
-          ? (lan ? 'Другие устройства в вашей Wi-Fi сети могут выходить через этот телефон по логину и паролю'
-                 : 'Адрес телефона в Wi-Fi появится в приложении. На компьютере укажите его, порт, логин и пароль')
-          : 'Прокси работает только для приложений на этом телефоне'}</span></div>
+          ? (lan ? (IS_DESK ? 'Другие устройства в вашей сети могут выходить через этот компьютер по логину и паролю'
+                            : 'Другие устройства в вашей Wi-Fi сети могут выходить через этот телефон по логину и паролю')
+                 : (IS_DESK ? 'Показываю адрес компьютера в сети. На другом устройстве укажите его, порт, логин и пароль'
+                            : 'Адрес телефона в Wi-Fi появится в приложении. На компьютере укажите его, порт, логин и пароль'))
+          : (IS_DESK ? 'Прокси работает только для программ на этом компьютере' : 'Прокси работает только для приложений на этом телефоне')}</span></div>
         <label class="switch"><input type="checkbox" id="pshare" ${pmain.share ? 'checked' : ''} aria-label="Раздать прокси по Wi-Fi"><span></span></label>
       </div>
       ${pmain.share ? '<button type="button" class="linkbtn plain" id="pnewpass">Сменить пароль</button>' : ''}
@@ -1727,7 +1889,8 @@ function proxyAddrHtml(){
 }
 
 function bindProxyMain(){
-  $('#pgen').onclick = e => {
+  const pgen = $('#pgen');
+  if(pgen) pgen.onclick = e => {
     e.stopPropagation();
     if(pmain.priv && !pkeyBusy){
       const b = e.currentTarget;
@@ -1781,14 +1944,17 @@ window.onProxyTunnelState = (id, error) => {
   render();
   const p = proxies.find(x => x.id === id);
   if(error) toast(error);
-  else { toast(p ? `Прокси-туннель ${p.name} включён: весь трафик телефона идёт через него` : 'Прокси-туннель выключен'); adMoment(); }
+  else { toast(p ? (IS_DESK ? `Прокси ${p.name} включён в настройках Windows` : `Прокси-туннель ${p.name} включён: весь трафик телефона идёт через него`) : 'Прокси-туннель выключен'); adMoment(); }
 };
 
 function proxyPowerHtml(){
   const on = pmain.on, busy = pmain.pending || pkeyBusy, hasKey = !!pmain.priv;
   const state = busy ? 'busy' : on ? 'on' : 'off';
   const label = pkeyBusy ? 'Получаю ключ…' : busy ? 'Запуск…' : on ? 'Proxy включён' : 'Proxy выключен';
-  const sub = pkeyBusy ? 'Один раз при первом запуске — несколько секунд'
+  const sub = IS_DESK
+    ? (on ? 'Укажите адрес ниже в программе на этом компьютере или на другом устройстве'
+          : 'Нажмите, чтобы запустить прокси на этом компьютере')
+    : pkeyBusy ? 'Один раз при первом запуске — несколько секунд'
     : !hasKey ? 'Нажмите, чтобы запустить. Ключ создастся автоматически'
     : on ? 'Укажите адрес ниже в Telegram, браузере или на другом устройстве'
     : busy ? 'Подождите несколько секунд' : 'Нажмите, чтобы запустить прокси через WARP';
@@ -1799,11 +1965,11 @@ function proxyPowerHtml(){
       <div class="power-label">${label}</div>
       <div class="power-sub">${sub}</div>
       <div class="power-net" id="proxy-net" role="status" hidden></div>
-      <div class="keyrow">
+      ${IS_DESK ? '' : `<div class="keyrow">
         <label for="pkey">Ключ</label>
         <input id="pkey" readonly value="${hasKey ? '••••••••••••' : ''}" placeholder="создастся сам">
         <button type="button" class="small" id="pgen" ${busy || pkeyBusy ? 'disabled' : ''}>${pkeyBusy ? 'Получаю…' : 'Сгенерировать'}</button>
-      </div>
+      </div>`}
       ${proxyAddrHtml()}
     </div>`;
 }
@@ -1847,6 +2013,17 @@ function renderProxy(){
   more.onclick = e => { e.stopPropagation(); top.hidden = !top.hidden; more.setAttribute('aria-expanded', !top.hidden); };
   document.onclick = e => { if(!e.target.closest('#topmenu')){ top.hidden = true; more.setAttribute('aria-expanded','false'); } };
   $('#pm-faq').onclick = () => go({name:'proxy-faq'});
+  if(IS_DESK){
+    const t = app.querySelector('.home-title'); if(t) t.textContent = 'Прокси';
+    const main = app.querySelector('main.home');
+    if(main){
+      const note = document.createElement('p');
+      note.className = 'hint';
+      note.style.cssText = 'margin:0 0 16px;color:var(--muted);font-size:13px;line-height:1.45';
+      note.textContent = 'Локальный прокси (большая кнопка) работает для программ на этом компьютере и других устройств в сети. Прокси-туннель из списка включает прокси в настройках Windows — им пользуются браузеры и другие программы.';
+      main.prepend(note);
+    }
+  }
 }
 
 function renderProxyEdit(){
@@ -1894,9 +2071,13 @@ function renderProxyEdit(){
   bind('#p-name','name'); bind('#p-host','host'); bind('#p-port','port'); bind('#p-user','user'); bind('#p-pass','pass');
   const drawType = () => {
     app.querySelectorAll('[data-ptype]').forEach(b => b.setAttribute('aria-pressed', b.dataset.ptype === d.type));
-    $('#ptype-hint').textContent = d.type === 'SOCKS5'
-      ? 'Переключатель в списке пустит через этот прокси весь трафик телефона'
-      : 'HTTP-прокси нельзя включить на весь телефон — укажите его вручную в настройках браузера. Для всего телефона выберите SOCKS5';
+    $('#ptype-hint').textContent = IS_DESK
+      ? (d.type === 'SOCKS5'
+        ? 'Переключатель в списке включит прокси в настройках Windows для браузеров и программ'
+        : 'HTTP-прокси включается в настройках Windows так же; часть программ его игнорирует')
+      : (d.type === 'SOCKS5'
+        ? 'Переключатель в списке пустит через этот прокси весь трафик телефона'
+        : 'HTTP-прокси нельзя включить на весь телефон — укажите его вручную в настройках браузера. Для всего телефона выберите SOCKS5');
     $('#p-port').placeholder = d.type === 'HTTP' ? '8080' : '1080';
   };
   app.querySelectorAll('[data-ptype]').forEach(b => b.onclick = () => { d.type = b.dataset.ptype; drawType(); });
@@ -2029,6 +2210,7 @@ function renderList(){
     else { route = {mode:'all', app:null}; saveRoute(); renderList(); toast('VPN для всего устройства'); reapplyRunning(); }
   };
   $('#route-app').onclick = () => openAppPicker();
+  if(NATIVE && NATIVE.platform){ const mb = document.querySelector('.modebar'); if(mb) mb.remove(); }
   $('#m-ap').onclick = () => go({name:'addrport'});
   const seeEx = $('#see-ex'); if(seeEx) seeEx.onclick = () => { go({name:'faq'}); $('#examples')?.scrollIntoView(); };
   $('#m-new').onclick = () => go({name:'edit', id:null});
@@ -2181,6 +2363,9 @@ function renderDetail(){
               ? esc([(t.jc||'').trim() ? `Jc ${t.jc} · Jmin ${t.jmin} · Jmax ${t.jmax}` : '', parseAwgExtra(t.awgx).out.map(([k])=>k).join(', ')].filter(Boolean).join(' · '))
               : 'выключена'}"></div>`)}
         </div></div>
+      ${IS_DESK && hasAwg(t) && ENGINE && ENGINE.kind === 'wireguard'
+        ? '<p class="hint" style="margin:-8px 4px 18px;color:var(--danger)">Маскировка AmneziaWG включена, но на компьютере установлен обычный WireGuard — она не применяется. Установите AmneziaWG для Windows, чтобы она работала.</p>'
+        : ''}
       ${(t.peers||[]).map((p,i)=>`
       <div class="section"><h2>Пир${t.peers.length>1?' '+(i+1):''}</h2>
         <div class="card">

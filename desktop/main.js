@@ -1,0 +1,393 @@
+const { app, BrowserWindow, ipcMain, clipboard, shell, dialog } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const https = require('https');
+const { execFile } = require('child_process');
+const proxy = require('./proxy');
+
+const WG_PATHS = [
+  'C:\\Program Files\\WireGuard\\wireguard.exe',
+  'C:\\Program Files (x86)\\WireGuard\\wireguard.exe',
+];
+const AWG_PATHS = [
+  'C:\\Program Files\\AmneziaWG\\amneziawg.exe',
+  'C:\\Program Files (x86)\\AmneziaWG\\amneziawg.exe',
+];
+
+let win = null;
+let runningCache = { at: 0, list: [] };
+
+function wgExe() {
+  for (const p of WG_PATHS) {
+    try { if (fs.existsSync(p)) return p; } catch (e) {}
+  }
+  return '';
+}
+function awgExe() {
+  for (const p of AWG_PATHS) {
+    try { if (fs.existsSync(p)) return p; } catch (e) {}
+  }
+  return '';
+}
+// AmneziaWG лучше: та же защита, но с маскировкой от блокировок.
+function engine() {
+  const a = awgExe();
+  if (a) return { kind: 'amneziawg', exe: a };
+  const w = wgExe();
+  if (w) return { kind: 'wireguard', exe: w };
+  return { kind: 'none', exe: '' };
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function ps(script) {
+  return new Promise(resolve => {
+    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      { windowsHide: true, timeout: 20000 }, (err, out, serr) => resolve({ err, out: String(out || ''), serr: String(serr || '') }));
+  });
+}
+
+async function readRunning() {
+  const script = "$s=@(); Get-Service | Where-Object { ($_.Name -like 'WireGuardTunnel$*' -or $_.Name -like 'AmneziaWGTunnel$*') -and $_.Status -eq 'Running' } | ForEach-Object { $s += $_.Name.Substring(16) }; if($s.Count -eq 0){ '[]' } else { $s | ConvertTo-Json -Compress }";
+  const { err, out } = await ps(script);
+  if (err) return [];
+  try {
+    const v = JSON.parse(out.trim() || '[]');
+    return Array.isArray(v) ? v : [v];
+  } catch (e) { return []; }
+}
+
+function refreshRunning() {
+  return readRunning().then(list => {
+    runningCache = { at: Date.now(), list };
+    return list;
+  });
+}
+
+function sendTunnelState(list, error) {
+  if (win && !win.isDestroyed()) win.webContents.send('tunnel-state', list, error || null);
+}
+
+// Обычный WireGuard не понимает ключи AmneziaWG и маршрутизацию по приложениям.
+function sanitizeConfig(text, keepAwg) {
+  const drop = /^(Jc|Jmin|Jmax|S[1-4]|H[1-4]|I[1-5])\s*=/i;
+  const dropApp = /^(IncludedApplications|ExcludedApplications)\s*=/i;
+  const dropComment = /^#\s*(Только для приложения|Name\s*=)/i;
+  return String(text || '')
+    .split(/\r?\n/)
+    .filter(line => {
+      const t = line.trim();
+      if (dropApp.test(t) || dropComment.test(t)) return false;
+      if (!keepAwg && drop.test(t)) return false;
+      return true;
+    })
+    .join('\n');
+}
+
+function elevate(exe, args) {
+  if (!exe) return Promise.reject(new Error('Не найден ни WireGuard, ни AmneziaWG для Windows'));
+  const quoted = args.map(a => `'${String(a).replace(/'/g, "''")}'`).join(',');
+  const script = `$p = Start-Process -FilePath '${exe.replace(/'/g, "''")}' -ArgumentList ${quoted} -Verb RunAs -Wait -PassThru; if($p){ exit $p.ExitCode } else { exit 0 }`;
+  return ps(script).then(({ err, serr }) => {
+    if (err) throw new Error(serr || 'Не удалось выполнить действие (возможно, отменено в окне администратора)');
+  });
+}
+
+function serviceExists(prefix, name) {
+  const full = prefix + '$' + name;
+  const script = `if(Get-Service -Name '${full.replace(/'/g, "''")}' -ErrorAction SilentlyContinue){ '1' } else { '0' }`;
+  return ps(script).then(({ out }) => out.trim() === '1');
+}
+
+function safeName(name) {
+  return String(name || 'tunnel').replace(/[^A-Za-z0-9_=+.-]/g, '_').slice(0, 32) || 'tunnel';
+}
+
+function tunnelsDir() {
+  const dir = path.join(app.getPath('userData'), 'tunnels');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+// --- Резервная копия (папка на диске) ---
+const BACKUP_FILE = 'localvpn-backup.json';
+let backupCfg = { folder: '', savedAt: 0 };
+function cfgPath() { return path.join(app.getPath('userData'), 'desktop.json'); }
+function loadCfg() {
+  try {
+    const j = JSON.parse(fs.readFileSync(cfgPath(), 'utf8'));
+    if (j && j.backupFolder) backupCfg.folder = j.backupFolder;
+    if (j && j.backupSavedAt) backupCfg.savedAt = j.backupSavedAt;
+  } catch (e) {}
+}
+function saveCfg() {
+  try { fs.writeFileSync(cfgPath(), JSON.stringify({ backupFolder: backupCfg.folder, backupSavedAt: backupCfg.savedAt }), 'utf8'); } catch (e) {}
+}
+
+// --- Системный прокси Windows (WinINET) ---
+function setSystemProxy(enable, server) {
+  const safe = String(server || '').replace(/[^A-Za-z0-9.:\-\[\]=]/g, '');
+  const lines = [
+    "$k='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'",
+    `Set-ItemProperty -Path $k -Name ProxyEnable -Value ${enable ? 1 : 0}`,
+  ];
+  if (enable && safe) lines.push(`Set-ItemProperty -Path $k -Name ProxyServer -Value '${safe}'`);
+  lines.push("try{ $sig='[DllImport(\"wininet.dll\")] public static extern bool InternetSetOption(IntPtr h,int o,IntPtr b,int l);'; $t=Add-Type -MemberDefinition $sig -Name W -Namespace X -PassThru; $t::InternetSetOption([IntPtr]::Zero,39,[IntPtr]::Zero,0); $t::InternetSetOption([IntPtr]::Zero,37,[IntPtr]::Zero,0) }catch{}");
+  return ps(lines.join('; ')).then(({ err, serr }) => {
+    if (err) throw new Error(serr || 'Не удалось изменить настройки прокси Windows');
+  });
+}
+
+function lanIp() {
+  try {
+    const nets = os.networkInterfaces();
+    for (const key of Object.keys(nets)) {
+      for (const ni of nets[key] || []) {
+        if (ni.family === 'IPv4' && !ni.internal && !ni.address.startsWith('169.254.')) return ni.address;
+      }
+    }
+  } catch (e) {}
+  return '';
+}
+
+function registerWarp(pubKey, done) {
+  if (!pubKey) return done(null, 'Нет ключа');
+  const body = JSON.stringify({
+    fcm_token: '', install_id: '', key: pubKey, locale: 'en_US', model: 'PC',
+    tos: new Date().toISOString(), serial_number: '', os_version: '16.0.0',
+    key_type: 'curve25519', tunnel_type: 'wireguard',
+  });
+  const req = https.request({
+    host: 'api.cloudflareclient.com',
+    path: '/v0a5641/reg',
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json; charset=UTF-8',
+      'User-Agent': '1.1.1.1/6.38.9-5641 (Android 16.0.0)',
+      'CF-Client-Version': 'a-6.38.9-5641',
+      'Content-Length': Buffer.byteLength(body),
+    },
+    timeout: 15000,
+  }, res => {
+    let data = '';
+    res.on('data', c => data += c);
+    res.on('end', () => {
+      try {
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          const j = JSON.parse(data);
+          const peer = j.config && j.config.peers && j.config.peers[0];
+          const addr = j.config && j.config.interface && j.config.interface.addresses;
+          done({ address4: addr && addr.v4, peerPublicKey: peer && peer.public_key }, null);
+        } else {
+          done(null, 'Cloudflare ответил ' + res.statusCode);
+        }
+      } catch (e) { done(null, 'Не удалось разобрать ответ Cloudflare'); }
+    });
+  });
+  req.on('timeout', () => req.destroy(new Error('timeout')));
+  req.on('error', () => done(null, 'Нет связи с Cloudflare'));
+  req.write(body);
+  req.end();
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 640,
+    height: 900,
+    minWidth: 520,
+    minHeight: 640,
+    backgroundColor: '#0f1216',
+    autoHideMenuBar: true,
+    title: 'LocalVPN',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: false,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  if (process.env.LOCALVPN_DEBUG) {
+    win.webContents.on('console-message', (e, level, message, line, sourceId) => {
+      console.log('[renderer]', level, message, line, sourceId);
+    });
+    win.webContents.on('render-process-gone', (e, details) => console.log('[gone]', JSON.stringify(details)));
+  }
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  const index = path.join(__dirname, 'ui', 'index.html');
+  if (!fs.existsSync(index)) {
+    win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent('<h3 style="font-family:sans-serif;padding:24px">Интерфейс не собран.<br>Запустите: python tools/build_web.py, затем npm run sync</h3>'));
+  } else {
+    win.loadFile(index);
+  }
+}
+
+app.whenReady().then(async () => {
+  loadCfg();
+  createWindow();
+  await refreshRunning();
+  setInterval(() => { refreshRunning(); }, 5000);
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('before-quit', () => { try { proxy.stop(); } catch (e) {} });
+
+ipcMain.on('get-running-sync', e => { e.returnValue = JSON.stringify(runningCache.list); });
+ipcMain.on('lan-ip', e => { e.returnValue = lanIp(); });
+ipcMain.on('version', e => { e.returnValue = app.getVersion(); });
+ipcMain.on('device-info', e => {
+  e.returnValue = JSON.stringify({
+    manufacturer: 'PC', model: os.hostname(),
+    os: process.platform + ' ' + os.release(), sdk: 0,
+    app: app.getVersion(), engine: engine().kind,
+  });
+});
+ipcMain.on('copy', (e, text) => { try { clipboard.writeText(String(text || '')); } catch (err) {} });
+
+ipcMain.on('set-tunnel', async (e, { name, on, config }) => {
+  try {
+    const safe = safeName(name);
+    const eng = engine();
+    if (eng.kind === 'none') throw new Error('Не найден WireGuard или AmneziaWG для Windows');
+    if (on) {
+      const file = path.join(tunnelsDir(), safe + '.conf');
+      fs.writeFileSync(file, sanitizeConfig(config, eng.kind === 'amneziawg'), 'utf8');
+      await elevate(eng.exe, ['/installtunnelservice', file]);
+    } else {
+      let exe = eng.exe;
+      if (await serviceExists('AmneziaWGTunnel', safe) && awgExe()) exe = awgExe();
+      else if (await serviceExists('WireGuardTunnel', safe) && wgExe()) exe = wgExe();
+      await elevate(exe, ['/uninstalltunnelservice', safe]);
+    }
+    await sleep(900);
+    const list = await refreshRunning();
+    sendTunnelState(list, null);
+  } catch (err) {
+    const list = await refreshRunning();
+    sendTunnelState(list, String((err && err.message) || err));
+  }
+});
+
+ipcMain.on('engine-sync', e => {
+  const eng = engine();
+  e.returnValue = JSON.stringify({ kind: eng.kind, obfuscation: eng.kind === 'amneziawg' });
+});
+
+ipcMain.on('set-proxy', async (e, { on, options }) => {
+  const send = (up, error) => { if (win && !win.isDestroyed()) win.webContents.send('proxy-state', up, error || null); };
+  try {
+    if (on) {
+      let opts = {};
+      try { opts = JSON.parse(options || '{}'); } catch (err) {}
+      await proxy.start(opts);
+      send(true, null);
+    } else {
+      proxy.stop();
+      send(false, null);
+    }
+  } catch (err) {
+    send(false, 'Не удалось запустить прокси: ' + String((err && err.message) || err));
+  }
+});
+
+ipcMain.on('is-proxy-running-sync', e => { e.returnValue = proxy.isRunning(); });
+ipcMain.on('proxy-stats', e => { e.returnValue = JSON.stringify(proxy.getStats()); });
+
+ipcMain.on('set-proxy-tunnel', async (e, { on, cfg } = {}) => {
+  const done = (id, error) => { if (win && !win.isDestroyed()) win.webContents.send('proxy-tunnel-state', id, error || null); };
+  try {
+    if (!on) { await setSystemProxy(false); done(null, null); return; }
+    let p = {};
+    try { p = JSON.parse(cfg || '{}'); } catch (err) {}
+    if (p.user || p.pass) { done(null, 'Системный прокси Windows не поддерживает логин и пароль — укажите прокси без входа'); return; }
+    if (!p.host || !p.port) { done(null, 'Не указан адрес прокси'); return; }
+    const server = p.type === 'SOCKS5' ? `socks=${p.host}:${p.port}` : `${p.host}:${p.port}`;
+    await setSystemProxy(true, server);
+    done(p.id, null);
+  } catch (err) {
+    done(null, String((err && err.message) || err));
+  }
+});
+
+// --- Резервная копия ---
+ipcMain.on('backup-status', e => {
+  e.returnValue = JSON.stringify({
+    folder: backupCfg.folder ? path.basename(backupCfg.folder) : '',
+    savedAt: backupCfg.savedAt,
+    error: '',
+  });
+});
+ipcMain.on('backup-choose', async (e, restore) => {
+  const send = (ch, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...args); };
+  try {
+    if (restore) {
+      const r = await dialog.showOpenDialog(win, {
+        title: 'Выберите файл резервной копии',
+        filters: [{ name: 'Резервная копия LocalVPN', extensions: ['json'] }],
+        properties: ['openFile'],
+      });
+      if (r.canceled || !r.filePaths[0]) { send('backup-restore', null, null); return; }
+      send('backup-restore', fs.readFileSync(r.filePaths[0], 'utf8'), null);
+    } else {
+      const r = await dialog.showOpenDialog(win, {
+        title: 'Выберите папку для резервной копии',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (r.canceled || !r.filePaths[0]) { send('backup-folder', null, null); return; }
+      backupCfg.folder = r.filePaths[0];
+      saveCfg();
+      send('backup-folder', path.basename(backupCfg.folder), null);
+    }
+  } catch (err) {
+    send(restore ? 'backup-restore' : 'backup-folder', null, String((err && err.message) || err));
+  }
+});
+ipcMain.on('backup-write', (e, json) => {
+  try {
+    if (!backupCfg.folder) return;
+    fs.mkdirSync(backupCfg.folder, { recursive: true });
+    fs.writeFileSync(path.join(backupCfg.folder, BACKUP_FILE), String(json || ''), 'utf8');
+    backupCfg.savedAt = Date.now();
+    saveCfg();
+  } catch (err) {}
+});
+ipcMain.on('backup-disable', () => { backupCfg.folder = ''; backupCfg.savedAt = 0; saveCfg(); });
+
+// --- Проверка обновлений (берём только Windows .exe из релизов) ---
+let updPage = 'https://github.com/shokovri-hue/LocalVPN/releases';
+function checkDesktopUpdate() {
+  const send = st => { if (win && !win.isDestroyed()) win.webContents.send('update-state', st); };
+  https.get({
+    host: 'api.github.com',
+    path: '/repos/shokovri-hue/LocalVPN/releases/latest',
+    headers: { 'User-Agent': 'LocalVPN', Accept: 'application/vnd.github+json' },
+    timeout: 15000,
+  }, res => {
+    let d = '';
+    res.on('data', c => d += c);
+    res.on('end', () => {
+      try {
+        const j = JSON.parse(d);
+        const exe = (j.assets || []).find(a => /\.exe$/i.test(a.name || ''));
+        if (!exe) { send({ state: 'none', checked: true }); return; }
+        updPage = exe.browser_download_url;
+        const tag = String(j.tag_name || '').replace(/^v/, '');
+        if (tag && tag !== app.getVersion()) send({ state: 'available', version: tag, size: exe.size || 0 });
+        else send({ state: 'none', checked: true });
+      } catch (e) { send({ state: 'error', error: 'Не удалось проверить обновления' }); }
+    });
+  }).on('error', () => send({ state: 'error', error: 'Нет связи с GitHub' }));
+}
+ipcMain.on('check-update', () => checkDesktopUpdate());
+ipcMain.on('open-update', () => { try { shell.openExternal(updPage); } catch (e) {} });
+
+ipcMain.on('warp-register', (e, pubKey) => {
+  registerWarp(pubKey, (data, error) => {
+    if (win && !win.isDestroyed()) win.webContents.send('warp-result', data, error || null);
+  });
+});
+
