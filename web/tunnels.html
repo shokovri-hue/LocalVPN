@@ -897,6 +897,7 @@ function render(){
   else if(view.name==='netcheck') renderNetCheck();
   else if(view.name==='pc') renderPc();
   else if(view.name==='diag') renderDiag();
+  else if(view.name==='proton') renderProton();
   else if(view.name==='bot') renderBot();
 }
 
@@ -2164,6 +2165,7 @@ function renderList(){
       <button id="m-new">${ICON.new} Создать с нуля</button>
       <button id="m-imp">${ICON.file} Импорт из текста .conf</button>
       <button id="m-warp">${ICON.cloud} Бесплатный WARP от Cloudflare</button>
+      <button id="m-proton">${ICON.cloud} Получить конфиг ProtonVPN</button>
     </div>`;
 
   app.querySelectorAll('.row').forEach(r=>{
@@ -2198,6 +2200,7 @@ function renderList(){
   $('#m-new').onclick = () => go({name:'edit', id:null});
   $('#m-imp').onclick = () => go({name:'import'});
   $('#m-warp').onclick = () => { $('#menu').hidden = true; getWarp(); };
+  $('#m-proton').onclick = () => { $('#menu').hidden = true; go({name:'proton'}); };
 }
 
 function openAppPicker(onCancel){
@@ -2802,6 +2805,77 @@ function renderAddrPort(){
   };
 }
 
+// ===== ProtonVPN: получение конфига WireGuard из личного кабинета =====
+// Конфиг Proton скачивается в кабинете: account.protonvpn.com → Downloads → WireGuard configuration.
+// Пользователь вставляет текст, приложение создаёт туннель «Proton», «Proton2»…
+function protonNextName(){
+  let name = 'Proton', n = 2;
+  while(tunnels.some(t => t.name === name)) name = 'Proton' + n++;
+  return name;
+}
+function protonParse(text){
+  const all = String(text || '');
+  if(!/^\s*\[Interface\]\s*$/mi.test(all)) return { err: 'Это не конфиг WireGuard: нет раздела [Interface]' };
+  const blocks = all.split(/^\s*\[Peer\]\s*$/mi);
+  const getIn = (txt,k) => (txt.match(new RegExp('^\\s*'+k+'\\s*=\\s*(.+)$','mi'))||[])[1]?.trim()||'';
+  const iface = blocks[0];
+  const priv = getIn(iface,'PrivateKey');
+  if(!priv) return { err: 'В конфиге нет строки PrivateKey' };
+  if(!pubFromPriv(priv)) return { err: 'PrivateKey в конфиге выглядит некорректно — скопируйте файл .conf целиком' };
+  const peers = blocks.slice(1).map(b=>({pub:getIn(b,'PublicKey'), psk:getIn(b,'PresharedKey'), endpoint:getIn(b,'Endpoint'),
+    allowed:getIn(b,'AllowedIPs') || '0.0.0.0/0, ::/0', keepalive:getIn(b,'PersistentKeepalive') || '25'}));
+  if(!peers.some(p => p.pub && p.endpoint)) return { err: 'В конфиге нет [Peer] с PublicKey и Endpoint' };
+  for(const p of peers){
+    if(p.pub && !isKey(p.pub)) return { err: 'PublicKey сервера в конфиге выглядит некорректно — скопируйте файл .conf целиком' };
+    if(p.endpoint && !isEndpoint(p.endpoint)) return { err: 'Endpoint в конфиге выглядит некорректно' };
+  }
+  return { ok:true, priv, address:getIn(iface,'Address') || '10.2.0.2/32', dns:getIn(iface,'DNS') || '10.2.0.1', peers };
+}
+function renderProton(){
+  document.title = 'ProtonVPN';
+  const next = protonNextName();
+  app.innerHTML = `
+    <header>
+      <button class="iconbtn" id="back" aria-label="Отмена">${ICON.back}</button>
+      <h1>ProtonVPN</h1>
+    </header>
+    <main>
+      <div class="section"><h2>Как получить конфиг</h2>
+        <div class="card">
+          <div class="field"><label>Шаги</label>
+            <p class="hint" style="margin:6px 0 0">1. Войдите на <b>account.protonvpn.com</b> → <b>Downloads</b> → <b>WireGuard configuration</b>.<br>
+            2. Введите имя, выберите платформу (например, Linux или Router) и сервер → <b>Create</b> → <b>Download</b>.<br>
+            3. Откройте скачанный файл .conf и вставьте его текст ниже.</p>
+          </div>
+        </div>
+      </div>
+      <div class="section"><h2>Текст конфига ProtonVPN</h2>
+        <textarea class="import" id="f-proton" spellcheck="false" placeholder="[Interface]
+PrivateKey = …
+Address = 10.2.0.2/32
+DNS = 10.2.0.1
+
+[Peer]
+PublicKey = …
+AllowedIPs = 0.0.0.0/0
+Endpoint = …:51820"></textarea>
+        <p class="hint" id="p-note">Будет создан новый туннель «${esc(next)}».</p>
+      </div>
+      <button type="button" class="start-open" id="p-get" style="width:100%">Получить конфиг ProtonVPN</button>
+    </main>`;
+  $('#back').onclick = () => go({name:'list'});
+  $('#p-get').onclick = () => {
+    const r = protonParse($('#f-proton').value);
+    if(r.err){ $('#p-note').textContent = r.err; $('#p-note').style.color = 'var(--danger)'; return; }
+    const name = protonNextName();
+    const t = { id:uid(), on:false, name, priv:r.priv, address:r.address, port:'', mtu:'', dns:r.dns,
+      jc:'', jmin:'', jmax:'', awgx:'', peers:r.peers };
+    tunnels.push(t); save();
+    lastTunnelId = t.id; try{ localStorage.setItem('tunnels.last', t.id); }catch(e){}
+    go({name:'list'});
+    toast('Туннель ' + name + ' создан. Включите его переключателем в списке');
+  };
+}
 function renderImport(){
   app.innerHTML = `
     <header>
