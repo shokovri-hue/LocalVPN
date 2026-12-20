@@ -190,6 +190,34 @@ function registerWarp(pubKey, done) {
   req.end();
 }
 
+// Загрузка текста по ссылке (конфиг .conf). Только http/https, не более 200 КБ.
+function fetchText(url, redirects, cb) {
+  let u;
+  try { u = new URL(url); } catch (e) { cb(null, 'Ссылка выглядит некорректно'); return; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') { cb(null, 'Поддерживаются только ссылки http:// и https://'); return; }
+  const lib = u.protocol === 'https:' ? https : require('http');
+  const req = lib.get(u, { headers: { 'User-Agent': 'LocalVPN' }, timeout: 20000 }, res => {
+    if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
+      res.resume();
+      let next;
+      try { next = new URL(res.headers.location, u).toString(); } catch (e) { cb(null, 'Сервер вернул неверный адрес перенаправления'); return; }
+      fetchText(next, redirects - 1, cb);
+      return;
+    }
+    if (res.statusCode !== 200) { res.resume(); cb(null, 'Сервер ответил ошибкой ' + res.statusCode); return; }
+    let data = '';
+    let tooBig = false;
+    res.setEncoding('utf8');
+    res.on('data', chunk => { data += chunk; if (data.length > 200000) { tooBig = true; req.destroy(); } });
+    res.on('end', () => {
+      if (tooBig) { cb(null, 'Файл по ссылке слишком большой'); return; }
+      cb(data, null);
+    });
+  });
+  req.on('timeout', () => req.destroy(new Error('timeout')));
+  req.on('error', e => cb(null, 'Не удалось скачать по ссылке: ' + ((e && e.code === 'ENOTFOUND') ? 'сервер не найден' : 'нет соединения')));
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 640,
@@ -388,6 +416,12 @@ ipcMain.on('open-update', () => { try { shell.openExternal(updPage); } catch (e)
 ipcMain.on('warp-register', (e, pubKey) => {
   registerWarp(pubKey, (data, error) => {
     if (win && !win.isDestroyed()) win.webContents.send('warp-result', data, error || null);
+  });
+});
+
+ipcMain.on('fetch-url', (e, url) => {
+  fetchText(String(url || ''), 5, (text, error) => {
+    if (win && !win.isDestroyed()) win.webContents.send('fetch-result', text, error || null);
   });
 });
 

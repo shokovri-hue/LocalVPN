@@ -659,6 +659,7 @@ window.appBack = () => {
   if(view.name === 'netcheck'){ go({name:'home'}); return true; }
   if(view.name === 'pc'){ go({name:'home'}); return true; }
   if(view.name === 'diag'){ go({name:'home'}); return true; }
+  if(view.name === 'urlfetch'){ go({name:'list'}); return true; }
   if(view.name === 'list' || view.name === 'proxy' || view.name === 'games' || view.name === 'bot'){ go({name:'home'}); return true; }
   const back = $('#back'); if(back){ back.click(); return true; }
   go({name:'list'}); return true;
@@ -916,6 +917,7 @@ function render(){
   else if(view.name==='pc') renderPc();
   else if(view.name==='diag') renderDiag();
   else if(view.name==='proton') renderProton();
+  else if(view.name==='urlfetch') renderFetchUrl();
   else if(view.name==='bot') renderBot();
 }
 
@@ -2184,6 +2186,7 @@ function renderList(){
       <button id="m-imp">${ICON.file} Импорт из текста .conf</button>
       <button id="m-warp">${ICON.cloud} Бесплатный WARP от Cloudflare</button>
       <button id="m-proton">${ICON.cloud} Получить конфиг ProtonVPN</button>
+      <button id="m-url">${ICON.cloud} Загрузить конфиг по ссылке</button>
     </div>`;
 
   app.querySelectorAll('.row').forEach(r=>{
@@ -2219,6 +2222,7 @@ function renderList(){
   $('#m-imp').onclick = () => go({name:'import'});
   $('#m-warp').onclick = () => { $('#menu').hidden = true; getWarp(); };
   $('#m-proton').onclick = () => { $('#menu').hidden = true; go({name:'proton'}); };
+  $('#m-url').onclick = () => { $('#menu').hidden = true; go({name:'urlfetch'}); };
 }
 
 function openAppPicker(onCancel){
@@ -2894,6 +2898,74 @@ Endpoint = …:51820"></textarea>
     toast('Туннель ' + name + ' создан. Включите его переключателем в списке');
   };
 }
+// ===== Загрузка конфига по ссылке (http/https) =====
+function nextServerName(base){
+  let name = base, n = 2;
+  while(tunnels.some(t => t.name === name)) name = base + n++;
+  return name;
+}
+function tunnelFromParsed(r, name){
+  const t = { id:uid(), on:false, name, priv:r.priv, address:r.address, port:'', mtu:'', dns:r.dns,
+    jc:'', jmin:'', jmax:'', awgx:'', peers:r.peers };
+  tunnels.push(t); save();
+  lastTunnelId = t.id; try{ localStorage.setItem('tunnels.last', t.id); }catch(e){}
+  return t;
+}
+function renderFetchUrl(){
+  document.title = 'Конфиг по ссылке';
+  app.innerHTML = `
+    <header>
+      <button class="iconbtn" id="back" aria-label="Отмена">${ICON.back}</button>
+      <h1>Конфиг по ссылке</h1>
+    </header>
+    <main>
+      <div class="section"><h2>Ссылка на .conf</h2>
+        <div class="card">
+          <div class="field"><label for="f-url">Адрес конфига</label>
+            <input id="f-url" type="url" placeholder="https://example.com/wg.conf" spellcheck="false" autocomplete="off">
+            <span class="err" id="u-note" hidden></span></div>
+        </div>
+        <p class="hint">Приложение скачает текст по ссылке и создаст новый туннель. Имя возьмётся из комментария <code># Name = …</code> в конфиге, иначе будет Server, Server2…</p>
+      </div>
+      <button type="button" class="start-open" id="u-get" style="width:100%">Загрузить и создать туннель</button>
+    </main>`;
+  const note = (msg, bad) => { const el = $('#u-note'); el.hidden = !msg; el.textContent = msg || ''; el.style.color = bad ? 'var(--danger)' : 'var(--muted)'; };
+  $('#back').onclick = () => go({name:'list'});
+  $('#u-get').onclick = () => {
+    const url = $('#f-url').value.trim();
+    if(!/^https?:\/\/[^\s]+$/i.test(url)){ note('Вставьте ссылку, начинающуюся с http:// или https://', true); return; }
+    const btn = $('#u-get'); btn.disabled = true; btn.textContent = 'Загружаю…';
+    note('Скачиваю конфиг…', false);
+    clearTimeout(window.__fetchTimeout);
+    window.__fetchTimeout = setTimeout(() => {
+      if(btn.disabled){ btn.disabled = false; btn.textContent = 'Загрузить и создать туннель'; note('Сервер не ответил. Попробуйте ещё раз', true); }
+    }, 25000);
+    if(NATIVE && typeof NATIVE.fetchConfig === 'function'){ NATIVE.fetchConfig(url); return; }
+    // В браузере (только для проверки интерфейса): обычный fetch
+    fetch(url, {cache:'no-store'})
+      .then(r => { if(!r.ok) throw new Error('Сервер ответил ошибкой ' + r.status); return r.text(); })
+      .then(t => window.onFetchConfig(t, null))
+      .catch(e => window.onFetchConfig(null, 'Не удалось скачать по ссылке: ' + e.message));
+  };
+}
+window.onFetchConfig = (text, error) => {
+  clearTimeout(window.__fetchTimeout);
+  const btn = document.querySelector('#u-get');
+  if(btn){ btn.disabled = false; btn.textContent = 'Загрузить и создать туннель'; }
+  const note = document.querySelector('#u-note');
+  const fail = msg => { if(note){ note.hidden = false; note.textContent = msg; note.style.color = 'var(--danger)'; } toast(msg); };
+  if(error){ fail(error); return; }
+  if(!text){ fail('Пустой ответ от сервера'); return; }
+  const r = protonParse(text);
+  if(r.err){ fail(r.err); return; }
+  let name = '';
+  const m = String(text).match(/^#\s*Name\s*=\s*(.+)$/mi);
+  if(m && isName(m[1].trim()) && !tunnels.some(t => t.name === m[1].trim())) name = m[1].trim();
+  if(!name) name = nextServerName('Server');
+  const t = tunnelFromParsed(r, name);
+  go({name:'list'});
+  toast('Туннель ' + t.name + ' создан. Включите его переключателем в списке');
+};
 function renderImport(){
   app.innerHTML = `
     <header>

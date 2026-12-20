@@ -24,6 +24,7 @@ window.Android = {
   checkUpdate: () => ipcRenderer.send('check-update'),
   openUpdate: () => ipcRenderer.send('open-update'),
   warpRegister: key => ipcRenderer.send('warp-register', key),
+  fetchConfig: url => ipcRenderer.send('fetch-url', url),
   getInstalledApps: () => '[]',
   isInstalled: () => false,
   copy: text => ipcRenderer.send('copy', text),
@@ -34,6 +35,9 @@ ipcRenderer.on('tunnel-state', (e, list, error) => {
 });
 ipcRenderer.on('warp-result', (e, data, error) => {
   if (typeof window.onWarpResult === 'function') window.onWarpResult(data, error);
+});
+ipcRenderer.on('fetch-result', (e, text, error) => {
+  if (typeof window.onFetchConfig === 'function') window.onFetchConfig(text, error);
 });
 ipcRenderer.on('proxy-state', (e, up, error) => {
   if (typeof window.onProxyState === 'function') window.onProxyState(up, error);

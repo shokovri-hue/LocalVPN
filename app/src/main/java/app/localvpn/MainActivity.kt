@@ -368,6 +368,24 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        /** Скачивает текст конфига по ссылке. Ответ — window.onFetchConfig(text, error). */
+        @JavascriptInterface
+        fun fetchConfig(url: String) {
+            background.execute {
+                var text: String? = null
+                var error: String? = null
+                try {
+                    text = ConfigFetcher.fetch(url)
+                } catch (e: Exception) {
+                    error = ConfigFetcher.humanError(e)
+                }
+                val js = "window.onFetchConfig && window.onFetchConfig(" +
+                    (if (text == null) "null" else JSONObject.quote(text)) + ", " +
+                    (if (error == null) "null" else JSONObject.quote(error)) + ")"
+                runOnUiThread { if (!isDestroyed) web.evaluateJavascript(js, null) }
+            }
+        }
+
         @JavascriptInterface
         fun getInstalledApps(): String = installedAppsJson(applicationContext)
 
