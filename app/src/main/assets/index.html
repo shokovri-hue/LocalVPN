@@ -660,6 +660,7 @@ window.appBack = () => {
   if(view.name === 'pc'){ go({name:'home'}); return true; }
   if(view.name === 'diag'){ go({name:'home'}); return true; }
   if(view.name === 'urlfetch'){ go({name:'list'}); return true; }
+  if(view.name === 'news' || view.name === 'ownerlaws'){ go({name:'home'}); return true; }
   if(view.name === 'list' || view.name === 'proxy' || view.name === 'games' || view.name === 'bot'){ go({name:'home'}); return true; }
   const back = $('#back'); if(back){ back.click(); return true; }
   go({name:'list'}); return true;
@@ -918,6 +919,8 @@ function render(){
   else if(view.name==='diag') renderDiag();
   else if(view.name==='proton') renderProton();
   else if(view.name==='urlfetch') renderFetchUrl();
+  else if(view.name==='news') renderServerNews();
+  else if(view.name==='ownerlaws') renderOwnerLaws();
   else if(view.name==='bot') renderBot();
 }
 
@@ -1074,6 +1077,7 @@ function renderHome(){
       <button id="h-upd">${ICON.refresh} Проверить обновления<span class="ver">${esc(versionLabel())}</span></button>
       <button id="h-bak">${ICON.save} Резервная копия</button>
       <button id="h-diag">${ICON.help} Диагностика</button>
+      <button id="h-news">${ICON.help} Новости о ВПН-серверах</button>
     </div>
     <main class="start">
       <div class="start-apps">
@@ -1159,6 +1163,7 @@ function renderHome(){
   $('#h-upd').onclick = () => { top.hidden = true; checkUpdatesNow(); };
   $('#h-bak').onclick = () => { top.hidden = true; backupMenu(); };
   $('#h-diag').onclick = () => { top.hidden = true; go({name:'diag'}); };
+  $('#h-news').onclick = () => { top.hidden = true; go({name:'news'}); };
   // На компьютере раздел «Для компьютера» не нужен — это уже компьютер
   if(NATIVE && NATIVE.platform){
     document.querySelectorAll('#start-pc').forEach(b => b.closest('.start-app')?.remove());
@@ -1753,7 +1758,7 @@ function renderDiag(){
       <h1 class="gtitle">Диагностика</h1></header>
     <main class="gmain">
       <div class="g-card">
-        <div class="g-row"><span>Версия</span><b>${esc(NATIVE && NATIVE.getVersion ? NATIVE.getVersion() : '—')}</b></div>
+        <div class="g-row"><span>Версия</span><b id="dg-ver" style="cursor:pointer;user-select:none">${esc(NATIVE && NATIVE.getVersion ? NATIVE.getVersion() : '—')}</b></div>
         <div class="g-row"><span>Устройство</span><b>${esc([d.manufacturer, d.model].filter(Boolean).join(' ') || '—')}</b></div>
         <div class="g-row"><span>Система</span><b>${esc((d.os || d.android || '—') + (d.sdk ? ' · SDK ' + d.sdk : ''))}</b></div>
         <div class="g-row"><span>Туннелей</span><b>${tunnels.length}${running.length ? ' · включён ' + esc(running.join(', ')) : ''}</b></div>
@@ -1768,6 +1773,106 @@ function renderDiag(){
   $('#dg-back').onclick = () => go({name:'home'});
   $('#dg-copy').onclick = () => copy($('#dg-text').value, $('#dg-text'));
   $('#dg-refresh').onclick = () => renderDiag();
+  const ver = $('#dg-ver'); let verTaps = 0, verTimer = null;
+  if(ver) ver.onclick = () => {
+    verTaps++; clearTimeout(verTimer); verTimer = setTimeout(() => verTaps = 0, 2500);
+    if(verTaps >= 7){ verTaps = 0; go({name:'ownerlaws'}); }
+  };
+}
+// ===== Новости: законы о VPN (окно владельца) и блокировки серверов =====
+const NEWS_URL = 'https://raw.githubusercontent.com/shokovri-hue/LocalVPN/main/news.json';
+const NEWS_KEY = 'news.cache.v1';
+function newsCache(){
+  try{
+    const c = JSON.parse(localStorage.getItem(NEWS_KEY));
+    if(!c) return null;
+    return c.data ? c.data : c;
+  }catch(e){ return null; }
+}
+function newsCacheAt(){
+  try{ const c = JSON.parse(localStorage.getItem(NEWS_KEY)); return (c && c.at) || 0; }catch(e){ return 0; }
+}
+const newsStale = () => Date.now() - newsCacheAt() > 10 * 60 * 1000;
+function newsLoad(cb){
+  if(typeof fetch !== 'function'){ if(cb) cb(null); return; }
+  fetch(NEWS_URL, {cache:'no-store'})
+    .then(r => { if(!r.ok) throw new Error('status ' + r.status); return r.json(); })
+    .then(j => {
+      if(!j || (!j.laws && !j.serverNews)) throw new Error('bad json');
+      try{ localStorage.setItem(NEWS_KEY, JSON.stringify({ at: Date.now(), data: j })); }catch(e){}
+      if(cb) cb(j);
+    })
+    .catch(() => { if(cb) cb(null); });
+}
+function newsDate(s){
+  if(!s) return '';
+  const d = new Date(s); if(isNaN(d)) return s;
+  return d.toLocaleDateString('ru-RU', {day:'numeric', month:'long', year:'numeric'});
+}
+// --- Окно владельца: вышли ли новые законы о запрете VPN ---
+function renderOwnerLaws(){
+  document.title = 'Законы о VPN';
+  if(!newsCache() || newsStale()) newsLoad(() => { if(view.name === 'ownerlaws') renderOwnerLaws(); });
+  const j = newsCache() || {};
+  const laws = j.laws || {};
+  const status = laws.hasNew === undefined
+    ? `<b style="color:var(--muted)">Данных пока нет — нажмите «Обновить»</b>`
+    : laws.hasNew
+      ? `<b style="color:var(--danger)">Да — новые законы о запрете VPN есть</b>`
+      : `<b style="color:var(--on)">Нет — новых законов о запрете VPN не принято</b>`;
+  const srcs = (laws.sources || []).map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener" style="color:var(--brand);display:block;padding:5px 0;font-size:13px">${esc(s.title)}</a>`).join('');
+  app.innerHTML = `
+    <header class="gbar"><button class="iconbtn" id="ol-back" aria-label="На главную">${ICON.back}</button>
+      <h1 class="gtitle">Законы о VPN</h1></header>
+    <main class="gmain">
+      <div class="g-card">
+        <div class="g-row"><span>Новые законы</span><b>${laws.hasNew === undefined ? '—' : (laws.hasNew ? 'есть' : 'нет')}</b></div>
+        <div class="g-row"><span>Обновлено</span><b id="ol-upd">${esc(newsDate(laws.updated || j.updated) || '—')}</b></div>
+      </div>
+      <div class="g-tuns" style="margin-top:14px">
+        <div class="g-tuns-head">Статус</div>
+        <p style="font-size:15px;line-height:1.45;margin:6px 0 0" id="ol-status">${status}</p>
+      </div>
+      <div class="g-tuns" style="margin-top:12px">
+        <div class="g-tuns-head">Подробности</div>
+        <p style="font-size:13.5px;line-height:1.55;color:var(--fg);margin:6px 0 0" id="ol-details">${esc(laws.details || 'Данных пока нет — нажмите «Обновить».')}</p>
+      </div>
+      ${srcs ? `<div class="g-tuns" style="margin-top:12px"><div class="g-tuns-head">Источники</div><div id="ol-srcs">${srcs}</div></div>` : ''}
+      <button type="button" class="g-newtun" id="ol-refresh" style="margin-top:14px">Обновить</button>
+    </main>`;
+  $('#ol-back').onclick = () => go({name:'home'});
+  $('#ol-refresh').onclick = () => {
+    const b = $('#ol-refresh'); b.disabled = true; b.textContent = 'Загружаю…';
+    newsLoad(ok => { b.disabled = false; b.textContent = 'Обновить'; renderOwnerLaws(); toast(ok ? 'Данные обновлены' : 'Не удалось обновить — показаны сохранённые данные'); });
+  };
+}
+// --- Новости о ВПН-серверах: блокировки серверов и протоколов ---
+function renderServerNews(){
+  document.title = 'Новости о ВПН-серверах';
+  if(!newsCache() || newsStale()) newsLoad(() => { if(view.name === 'news') renderServerNews(); });
+  const j = newsCache() || {};
+  const list = Array.isArray(j.serverNews) ? j.serverNews : [];
+  const badge = l => l === 'blocked' || l === 'bad' ? '<span style="color:var(--danger);font-weight:700">заблокирован</span>'
+    : l === 'warning' ? '<span style="color:#c98a00;font-weight:700">предупреждение</span>'
+    : '<span style="color:var(--muted)">информация</span>';
+  app.innerHTML = `
+    <header class="gbar"><button class="iconbtn" id="sn-back" aria-label="На главную">${ICON.back}</button>
+      <h1 class="gtitle">Новости о ВПН-серверах</h1></header>
+    <main class="gmain">
+      <p class="g-tuns-hint" style="margin:0 0 12px">Сообщения о блокировках VPN-серверов и протоколов. Обновлено: ${esc(newsDate(j.updated) || '—')}.</p>
+      ${list.length ? list.map(n => `
+        <div class="g-tuns" style="margin-bottom:10px">
+          <div class="g-tuns-head">${esc(n.title || '')}</div>
+          <div style="font-size:12px;color:var(--muted);margin:2px 0 6px">${esc(newsDate(n.date) || '')} · ${badge(n.level)}</div>
+          <div style="font-size:13.5px;line-height:1.5;color:var(--fg)">${esc(n.text || '')}</div>
+        </div>`).join('') : `<div class="g-none">Новостей пока нет</div>`}
+      <button type="button" class="g-newtun" id="sn-refresh" style="margin-top:6px">Обновить</button>
+    </main>`;
+  $('#sn-back').onclick = () => go({name:'home'});
+  $('#sn-refresh').onclick = () => {
+    const b = $('#sn-refresh'); b.disabled = true; b.textContent = 'Загружаю…';
+    newsLoad(ok => { b.disabled = false; b.textContent = 'Обновить'; renderServerNews(); toast(ok ? 'Новости обновлены' : 'Не удалось обновить — показаны сохранённые новости'); });
+  };
 }
 function appIcon(a){
   return `<svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
