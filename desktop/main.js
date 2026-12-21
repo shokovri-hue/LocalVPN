@@ -5,6 +5,16 @@ const os = require('os');
 const https = require('https');
 const { execFile } = require('child_process');
 const proxy = require('./proxy');
+const helperLib = require('./elevator');
+
+// --- Помощник: включение VPN без окна UAC (права администратора запрашиваются один раз) ---
+let helper = null;
+function initHelper() {
+  if (!helper) {
+    try { helper = helperLib(app, { path, fs, os, execFile, ps, runExe, setSystemProxy, sleep }); } catch (e) { helper = null; }
+  }
+  return helper;
+}
 
 const WG_PATHS = [
   'C:\\Program Files\\WireGuard\\wireguard.exe',
@@ -40,10 +50,20 @@ function engine() {
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-function ps(script) {
+function ps(script, timeoutMs) {
   return new Promise(resolve => {
     execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script],
-      { windowsHide: true, timeout: 20000 }, (err, out, serr) => resolve({ err, out: String(out || ''), serr: String(serr || '') }));
+      { windowsHide: true, timeout: timeoutMs || 20000 }, (err, out, serr) => resolve({ err, out: String(out || ''), serr: String(serr || '') }));
+  });
+}
+
+// Запуск wireguard.exe / amneziawg.exe (в том числе из процесса-помощника с правами администратора)
+function runExe(exe, args, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    execFile(exe, args, { windowsHide: true, timeout: timeoutMs || 30000 }, (err, out, serr) => {
+      if (err) { reject(new Error(String(serr || out || (err && err.message) || 'Команда не выполнена').trim())); return; }
+      resolve({ out: String(out || ''), serr: String(serr || '') });
+    });
   });
 }
 
@@ -88,7 +108,7 @@ function elevate(exe, args) {
   if (!exe) return Promise.reject(new Error('Не найден ни WireGuard, ни AmneziaWG для Windows'));
   const quoted = args.map(a => `'${String(a).replace(/'/g, "''")}'`).join(',');
   const script = `$p = Start-Process -FilePath '${exe.replace(/'/g, "''")}' -ArgumentList ${quoted} -Verb RunAs -Wait -PassThru; if($p){ exit $p.ExitCode } else { exit 0 }`;
-  return ps(script).then(({ err, serr }) => {
+  return ps(script, 120000).then(({ err, serr }) => {
     if (err) throw new Error(serr || 'Не удалось выполнить действие (возможно, отменено в окне администратора)');
   });
 }
@@ -126,6 +146,8 @@ function saveCfg() {
 
 // --- Системный прокси Windows (WinINET) ---
 function setSystemProxy(enable, server) {
+  // Системный прокси живёт в разделе текущего пользователя Windows — права администратора не нужны,
+  // поэтому окно UAC здесь не появляется.
   const safe = String(server || '').replace(/[^A-Za-z0-9.:\-\[\]=]/g, '');
   const lines = [
     "$k='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'",
@@ -253,26 +275,31 @@ function createWindow() {
   }
 }
 
-app.whenReady().then(async () => {
-  loadCfg();
-  createWindow();
-  await refreshRunning();
-  setInterval(() => { refreshRunning(); }, 5000);
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-});
+// Запускаем помощника (или режим настройки/очистки из установщика) до создания окна
+helper = initHelper();
+const helperMode = !!(helper && helper.mode);
+if (!helperMode) {
+  app.whenReady().then(async () => {
+    loadCfg();
+    createWindow();
+    await refreshRunning();
+    setInterval(() => { refreshRunning(); }, 5000);
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  });
 
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-let tunnelQuitHandled = false;
-app.on('before-quit', ev => {
-  try { proxy.stop(); } catch (e) {}
-  try {
-    if (!proxy.isTunnelRunning() || tunnelQuitHandled) return;
-    tunnelQuitHandled = true;
-    ev.preventDefault();
-    proxy.stopTunnel();
-    setSystemProxy(false).catch(() => {}).then(() => app.quit());
-  } catch (e) { try { proxy.stopTunnel(); } catch (err) {} }
-});
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+  let tunnelQuitHandled = false;
+  app.on('before-quit', ev => {
+    try { proxy.stop(); } catch (e) {}
+    try {
+      if (!proxy.isTunnelRunning() || tunnelQuitHandled) return;
+      tunnelQuitHandled = true;
+      ev.preventDefault();
+      proxy.stopTunnel();
+      setSystemProxy(false).catch(() => {}).then(() => app.quit());
+    } catch (e) { try { proxy.stopTunnel(); } catch (err) {} }
+  });
+}
 
 ipcMain.on('get-running-sync', e => { e.returnValue = JSON.stringify(runningCache.list); });
 ipcMain.on('lan-ip', e => { e.returnValue = lanIp(); });
@@ -291,15 +318,25 @@ ipcMain.on('set-tunnel', async (e, { name, on, config }) => {
     const safe = safeName(name);
     const eng = engine();
     if (eng.kind === 'none') throw new Error('Не найден WireGuard или AmneziaWG для Windows');
+    const h = initHelper();
+    const viaHelper = async (action, payload) => {
+      if (!h || !h.runViaHelper) return false;
+      return await h.runViaHelper(action, payload);
+    };
     if (on) {
       const file = path.join(tunnelsDir(), safe + '.conf');
       fs.writeFileSync(file, sanitizeConfig(config, eng.kind === 'amneziawg'), 'utf8');
-      await elevate(eng.exe, ['/installtunnelservice', file]);
+      // Сначала — через помощника (без окна UAC), иначе — обычный запрос прав администратора
+      if (!(await viaHelper('tunnel-on', { eng: eng.exe, file }))) {
+        await elevate(eng.exe, ['/installtunnelservice', file]);
+      }
     } else {
       let exe = eng.exe;
       if (await serviceExists('AmneziaWGTunnel', safe) && awgExe()) exe = awgExe();
       else if (await serviceExists('WireGuardTunnel', safe) && wgExe()) exe = wgExe();
-      await elevate(exe, ['/uninstalltunnelservice', safe]);
+      if (!(await viaHelper('tunnel-off', { exe, name: safe }))) {
+        await elevate(exe, ['/uninstalltunnelservice', safe]);
+      }
     }
     await sleep(900);
     const list = await refreshRunning();

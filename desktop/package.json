@@ -1,6 +1,6 @@
 {
   "name": "localvpn-desktop",
-  "version": "1.0.45",
+  "version": "1.0.46",
   "description": "LocalVPN for Windows",
   "main": "main.js",
   "author": "LocalVPN",
@@ -23,6 +23,7 @@
     },
     "files": [
       "main.js",
+      "elevator.js",
       "preload.js",
       "proxy.js",
       "ui/**/*"
@@ -43,7 +44,8 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "LocalVPN"
+      "shortcutName": "LocalVPN",
+      "include": "installer.nsh"
     }
   },
   "dependencies": {
