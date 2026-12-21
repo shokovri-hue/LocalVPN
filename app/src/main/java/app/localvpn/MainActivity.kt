@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -383,6 +384,19 @@ class MainActivity : ComponentActivity() {
                     (if (text == null) "null" else JSONObject.quote(text)) + ", " +
                     (if (error == null) "null" else JSONObject.quote(error)) + ")"
                 runOnUiThread { if (!isDestroyed) web.evaluateJavascript(js, null) }
+            }
+        }
+
+        /** Открывает ссылку Telegram (tg://proxy…). Возвращает false, если Telegram не установлен. */
+        @JavascriptInterface
+        fun openLink(url: String): Boolean {
+            return try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (intent.resolveActivity(packageManager) == null) return false
+                startActivity(intent)
+                true
+            } catch (e: Exception) {
+                false
             }
         }
 

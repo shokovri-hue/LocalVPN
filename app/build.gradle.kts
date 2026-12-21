@@ -70,6 +70,8 @@ dependencies {
     implementation("com.zaneschepke:amneziawg-android:2.3.7")
     // Движок hev-socks5-tunnel (входит в AmneziaWG): прокси-туннели на весь телефон
     implementation("com.zaneschepke:hevtunnel:1.0.1")
+    // SSH-прокси (тип SSH в LocalProxy): вход по паролю или ключу, каналы до сайтов
+    implementation("com.github.mwiede:jsch:2.28.9")
     implementation("androidx.activity:activity-ktx:1.9.1")
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("androidx.work:work-runtime:2.9.1") // фоновая проверка обновлений

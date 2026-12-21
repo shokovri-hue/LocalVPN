@@ -9,7 +9,7 @@ window.Android = {
   isProxyRunning: () => ipcRenderer.sendSync('is-proxy-running-sync'),
   setProxyTunnel: (on, cfg) => ipcRenderer.send('set-proxy-tunnel', { on, cfg }),
   getProxyTunnel: () => '',
-  getProxyTunnelStats: () => '{}',
+  getProxyTunnelStats: () => ipcRenderer.sendSync('proxy-tunnel-stats'),
   getProxyStats: () => ipcRenderer.sendSync('proxy-stats'),
   getStats: () => '{}',
   getLanIp: () => ipcRenderer.sendSync('lan-ip'),
@@ -25,6 +25,7 @@ window.Android = {
   openUpdate: () => ipcRenderer.send('open-update'),
   warpRegister: key => ipcRenderer.send('warp-register', key),
   fetchConfig: url => ipcRenderer.send('fetch-url', url),
+  openLink: url => ipcRenderer.send('open-link', url),
   getInstalledApps: () => '[]',
   isInstalled: () => false,
   copy: text => ipcRenderer.send('copy', text),
@@ -38,6 +39,9 @@ ipcRenderer.on('warp-result', (e, data, error) => {
 });
 ipcRenderer.on('fetch-result', (e, text, error) => {
   if (typeof window.onFetchConfig === 'function') window.onFetchConfig(text, error);
+});
+ipcRenderer.on('open-link-result', (e, ok) => {
+  if (typeof window.onOpenLinkResult === 'function') window.onOpenLinkResult(!!ok);
 });
 ipcRenderer.on('proxy-state', (e, up, error) => {
   if (typeof window.onProxyState === 'function') window.onProxyState(up, error);

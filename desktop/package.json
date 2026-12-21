@@ -1,6 +1,6 @@
 {
   "name": "localvpn-desktop",
-  "version": "1.0.42",
+  "version": "1.0.43",
   "description": "LocalVPN for Windows",
   "main": "main.js",
   "author": "LocalVPN",
@@ -45,5 +45,8 @@
       "createDesktopShortcut": true,
       "shortcutName": "LocalVPN"
     }
+  },
+  "dependencies": {
+    "ssh2": "^1.17.0"
   }
 }

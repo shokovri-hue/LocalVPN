@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import org.amnezia.awg.hevtunnel.TProxyService
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 
 /**
@@ -42,28 +43,38 @@ class ProxyTunnelService : VpnService() {
 
     fun startTunnel(cfg: JSONObject) {
         stopTunnel()
-        val id = cfg.getString("id")
-        val name = cfg.optString("name", "прокси")
-        val builder = Builder()
-            .setSession("LocalProxy: $name")
-            .setMtu(MTU)
-            .addAddress(TUN_V4, 32)
-            .addAddress(TUN_V6, 128)
-            .addRoute("0.0.0.0", 0)
-            .addRoute("::", 0)
-            .addDnsServer(MAP_DNS)
-        // Соединения самого движка к прокси-серверу идут мимо туннеля, иначе была бы петля
-        try { builder.addDisallowedApplication(packageName) } catch (e: Exception) { }
-        val pfd = builder.establish() ?: throw IllegalStateException("Нет разрешения на VPN. Включите туннель ещё раз и нажмите «ОК»")
-        fd = pfd
+        try {
+            val id = cfg.getString("id")
+            val name = cfg.optString("name", "прокси")
+            val type = cfg.optString("type", "SOCKS5").uppercase()
+            val builder = Builder()
+                .setSession("LocalProxy: $name")
+                .setMtu(MTU)
+                .addAddress(TUN_V4, 32)
+                .addAddress(TUN_V6, 128)
+                .addRoute("0.0.0.0", 0)
+                .addRoute("::", 0)
+                .addDnsServer(MAP_DNS)
+            // Соединения самого движка к прокси-серверу идут мимо туннеля, иначе была бы петля
+            try { builder.addDisallowedApplication(packageName) } catch (e: Exception) { }
+            val pfd = builder.establish() ?: throw IllegalStateException("Нет разрешения на VPN. Включите туннель ещё раз и нажмите «ОК»")
+            fd = pfd
 
-        val conf = File(cacheDir, "proxy-tunnel.yml")
-        conf.writeText(yaml(cfg))
-        engine = Thread({ TProxyService.TProxyStartService(conf.absolutePath, pfd.fd) }, "proxy-tunnel").apply {
-            isDaemon = true
-            start()
+            // Движок понимает только SOCKS5, поэтому для остальных типов запускаем свой ретранслятор
+            val relayPort = if (type == "SOCKS5") 0 else ProxyRelay.start(
+                ProxyRelay.Upstream(type, cfg.getString("host"), cfg.getString("port").toInt(), cfg.optString("user"), cfg.optString("pass"), cfg.optString("secret"))
+            )
+            val conf = File(cacheDir, "proxy-tunnel.yml")
+            conf.writeText(yaml(cfg, relayPort))
+            engine = Thread({ TProxyService.TProxyStartService(conf.absolutePath, pfd.fd) }, "proxy-tunnel").apply {
+                isDaemon = true
+                start()
+            }
+            runningId = id
+        } catch (e: Throwable) {
+            stopTunnel()
+            throw e
         }
-        runningId = id
     }
 
     fun stopTunnel() {
@@ -72,12 +83,13 @@ class ProxyTunnelService : VpnService() {
             try { engine?.join(2000) } catch (e: InterruptedException) { }
             engine = null
         }
+        ProxyRelay.stop()
         try { fd?.close() } catch (e: Exception) { }
         fd = null
         runningId = null
     }
 
-    private fun yaml(cfg: JSONObject): String {
+    private fun yaml(cfg: JSONObject, relayPort: Int): String {
         fun q(v: String) = "'" + v.replace("'", "''") + "'"
         val user = cfg.optString("user")
         val pass = cfg.optString("pass")
@@ -87,11 +99,19 @@ class ProxyTunnelService : VpnService() {
             appendLine("  ipv4: ${q(TUN_V4)}")
             appendLine("  ipv6: ${q(TUN_V6)}")
             appendLine("socks5:")
-            appendLine("  address: ${q(cfg.getString("host"))}")
-            appendLine("  port: ${cfg.getString("port").toInt()}")
+            if (relayPort > 0) {
+                // Через ретранслятор на этом же телефоне
+                appendLine("  address: '127.0.0.1'")
+                appendLine("  port: $relayPort")
+            } else {
+                appendLine("  address: ${q(cfg.getString("host"))}")
+                appendLine("  port: ${cfg.getString("port").toInt()}")
+            }
             appendLine("  udp: 'udp'")
-            if (user.isNotEmpty()) appendLine("  username: ${q(user)}")
-            if (user.isNotEmpty()) appendLine("  password: ${q(pass)}")
+            if (relayPort == 0 && user.isNotEmpty()) {
+                appendLine("  username: ${q(user)}")
+                appendLine("  password: ${q(pass)}")
+            }
             appendLine("mapdns:")
             appendLine("  address: ${q(MAP_DNS)}")
             appendLine("  port: 53")
@@ -135,14 +155,15 @@ object ProxyTunnels {
                     if (VpnController.running(app).isNotEmpty())
                         throw IllegalStateException("Сначала выключите VPN: прокси-туннель тоже работает через VPN Android")
                     val json = JSONObject(cfg)
-                    if (json.optString("type") != "SOCKS5")
-                        throw IllegalStateException("Для всего телефона подходит только SOCKS5. HTTP-прокси укажите вручную в настройках браузера")
+                    val type = json.optString("type", "SOCKS5").uppercase()
+                    if (type != "SOCKS5" && type != "SOCKS4" && type != "HTTP" && type != "HTTPS" && type != "SSH")
+                        throw IllegalStateException(if (type == "MTPROTO") "Прокси для Телеграма включается в самом Telegram — нажмите переключатель ещё раз" else "Неизвестный тип прокси")
                     service(app).startTunnel(json)
                 } else {
                     ProxyTunnelService.instance?.let { it.stopTunnel(); it.stopSelf() }
                 }
             } catch (e: Throwable) {
-                error = VpnController.humanError(e)
+                error = if (e is IOException) (e.message ?: "Прокси-сервер недоступен") else VpnController.humanError(e)
                 ProxyTunnelService.instance?.let { it.stopTunnel(); it.stopSelf() }
             }
             done(running(), error)

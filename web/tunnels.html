@@ -1903,6 +1903,31 @@ try{ lastProxyId = localStorage.getItem('proxies.last'); }catch(e){}
 function saveProxies(){ try{ localStorage.setItem(PROXY_STORE, JSON.stringify(proxies, (k,v) => (k==='on' || k==='pending') ? undefined : v)); }catch(e){} }
 const proxyTarget = () => proxies.find(p => p.on) || proxies.find(p => p.id === lastProxyId) || proxies[0] || null;
 const isHost = v => (/^[a-z0-9.-]+$/i.test(v) && !/^[.-]|[.-]$/.test(v)) || /^\[?[0-9a-f:]+\]?$/i.test(v);
+// Виды прокси-серверов, которые понимает LocalProxy.
+// telegram: только Telegram; tunnel: true — эта прокси-запись сама включает туннель в списке.
+// user: подпись поля «Логин» (у SSH это имя пользователя сервера), secret: поле «Секрет» вместо пароля.
+const PROXY_TYPES = {
+  SOCKS5:   {port:'1080', desc:'Подходит для любых программ, звонков и игр', user:'Логин', pass:'Пароль'},
+  SOCKS4:   {port:'1080', desc:'Старый вид SOCKS: только сайты и программы, логин и пароль не нужны, звонки и игры не идут', user:'Логин', pass:'Пароль'},
+  HTTP:     {port:'8080', desc:'В основном для сайтов и программ', user:'Логин', pass:'Пароль'},
+  HTTPS:    {port:'443',  desc:'То же, что HTTP, но связь с самим прокси-сервером зашифрована', user:'Логин', pass:'Пароль'},
+  SSH:      {port:'22',   desc:'Прокси через свой SSH-сервер (VPS): в «Логине» — имя пользователя сервера, в «Пароле» — его пароль, в «Секрете» — ключ из поля «Подробнее»', user:'Пользователь', pass:'Пароль', secret:true, tunnel:true},
+  MTProto:  {port:'443',  desc:'Прокси для Телеграма (mtproto): работает только в Telegram, трафик телефона через него пустить нельзя', user:'', pass:'Секрет из ссылки', secret:true, telegram:true},
+};
+const isTgProxy = p => p && p.type === 'MTProto';
+// Разбирает ссылку на MTProto-прокси: tg://proxy?server=…&port=…&secret=… или https://t.me/proxy?server=…
+function mtprotoFromLink(text){
+  const s = String(text || '').trim();
+  const m = /^(?:tg:\/\/proxy|https?:\/\/(?:t\.me|telegram\.me|telegram\.dog)\/proxy)\?(.+)$/i.exec(s);
+  if(!m) return null;
+  const q = new URLSearchParams(m[1]);
+  const server = (q.get('server') || '').trim().replace(/^\[|\]$/g, '');
+  const port = (q.get('port') || '').trim();
+  const secret = (q.get('secret') || '').trim().toLowerCase();
+  if(!server || !/^\d+$/.test(port)) return null;
+  return {server, port, secret};
+}
+const tgSecretOk = v => /^[0-9a-f]{32,}$/i.test(String(v || '').trim()) && String(v || '').trim().length % 2 === 0;
 
 // ===== Встроенный WARP-прокси (большая кнопка LocalProxy) =====
 // Тот же WARP с маскировкой, что и у VPN, но вместо VPN на телефоне запускается прокси-сервер.
@@ -2008,15 +2033,34 @@ function bindProxyMain(){
   };
 }
 
+// Прокси для Телеграма (MTProto): LocalProxy сам его не использует, а передаёт ссылкой в приложение Telegram
+function tgProxyLink(p){
+  return `tg://proxy?server=${encodeURIComponent(p.host)}&port=${encodeURIComponent(p.port)}&secret=${encodeURIComponent(p.secret || '')}`;
+}
+function openTgProxy(p){
+  const link = tgProxyLink(p);
+  const web = `https://t.me/proxy?server=${encodeURIComponent(p.host)}&port=${encodeURIComponent(p.port)}&secret=${encodeURIComponent(p.secret || '')}`;
+  if(NATIVE){
+    if(typeof NATIVE.openLink !== 'function'){ try{ copy(link); }catch(e){} toast('Обновите приложение. Ссылка на прокси скопирована'); return; }
+    const ok = NATIVE.openLink(IS_DESK ? web : link);
+    if(ok === false){ try{ copy(link); }catch(e){} toast('Telegram не найден — ссылка скопирована'); }
+    else toast(IS_DESK ? 'Открываю Telegram в браузере — нажмите «Включить прокси»' : 'Открываю Telegram… нажмите там «Включить»');
+    return;
+  }
+  try{ copy(link); }catch(e){}
+  toast('Ссылка на прокси для Telegram скопирована');
+}
+window.onOpenLinkResult = ok => { if(!ok) toast('Telegram на этом устройстве не найден — ссылка скопирована'); };
+
 function setProxyOn(id, on){
   const p = proxies.find(x => x.id === id); if(!p) return;
+  if(isTgProxy(p)){ if(on) openTgProxy(p); else render(); return; }
   if(NATIVE){
     if(typeof NATIVE.setProxyTunnel !== 'function'){ toast('Прокси-туннели заработают после обновления приложения'); render(); return; }
-    if(on && p.type !== 'SOCKS5'){ toast('Для всего телефона подходит только SOCKS5. HTTP-прокси укажите вручную в настройках браузера'); render(); return; }
     if(on){ lastProxyId = id; try{ localStorage.setItem('proxies.last', id); }catch(e){} }
     proxies.forEach(x => x.pending = x.id === id);
     render();
-    NATIVE.setProxyTunnel(on, JSON.stringify({id:p.id, name:p.name, type:p.type, host:p.host, port:p.port, user:p.user, pass:p.pass}));
+    NATIVE.setProxyTunnel(on, JSON.stringify({id:p.id, name:p.name, type:p.type, host:p.host, port:p.port, user:p.user, pass:p.pass, secret:p.secret || ''}));
     return;
   }
   if(on){ lastProxyId = id; try{ localStorage.setItem('proxies.last', id); }catch(e){} }
@@ -2081,9 +2125,9 @@ function renderProxy(){
           <span class="dot"></span>
           <div class="meta">
             <div class="name">${esc(p.name)}</div>
-            <div class="sub">${esc(p.type)} · ${esc(p.host)}:${esc(p.port)}${p.pending ? ' · подождите…' : p.on ? ' · подключён<span class="pt-traffic" id="pt-traffic"></span>' : ''}</div>
+            <div class="sub">${isTgProxy(p) ? 'MTProto · Прокси для Телеграма' : esc(p.type)} · ${esc(p.host)}:${esc(p.port)}${p.pending ? ' · подождите…' : p.on ? ' · подключён<span class="pt-traffic" id="pt-traffic"></span>' : ''}</div>
           </div>
-          <label class="switch" title="Включить прокси"><input type="checkbox" id="psw-${p.id}" ${p.on ? 'checked' : ''} ${p.pending ? 'disabled' : ''} aria-label="Включить ${esc(p.name)}"><span></span></label>
+          <label class="switch" title="${isTgProxy(p) ? 'Открыть в Telegram' : 'Включить прокси'}"><input type="checkbox" id="psw-${p.id}" ${p.on ? 'checked' : ''} ${p.pending ? 'disabled' : ''} aria-label="${isTgProxy(p) ? 'Открыть в Telegram с прокси' : 'Включить'} ${esc(p.name)}"><span></span></label>
         </div>`).join('')}</div>`
       : `<div class="empty">${PROXY_SVG(64)}<b>Прокси-туннелей пока нет</b>Нажмите «+», чтобы создать первый.</div>`}
     </main>
@@ -2134,41 +2178,90 @@ function renderProxyEdit(){
             <input class="text" id="p-name" value="${esc(d.name)}" placeholder="например, telegram" autocomplete="off" maxlength="20">
             <span class="err" id="pe-name" hidden>Введите название до 20 символов</span></div>
           <div class="field"><label>Тип</label>
-            <div class="seg" role="group" aria-label="Тип прокси" style="align-self:flex-start">
+            <div class="seg" role="group" aria-label="Тип прокси" style="align-self:flex-start;flex-wrap:wrap">
               <button type="button" data-ptype="SOCKS5">SOCKS5</button>
+              <button type="button" data-ptype="SOCKS4">SOCKS4</button>
               <button type="button" data-ptype="HTTP">HTTP</button>
+              <button type="button" data-ptype="HTTPS">HTTPS</button>
+              <button type="button" data-ptype="SSH">SSH</button>
+              <button type="button" data-ptype="MTProto">MTProto · Телеграм</button>
             </div>
             <span class="pastenote" id="ptype-hint"></span></div>
           <div class="field"><label for="p-host">Адрес сервера</label>
             <input id="p-host" value="${esc(d.host)}" placeholder="proxy.example.org или 203.0.113.5" spellcheck="false" autocomplete="off">
             <span class="err" id="pe-host" hidden>Укажите адрес: имя сервера или IP, без http:// и порта</span></div>
           <div class="field"><label for="p-port">Порт</label>
-            <input id="p-port" value="${esc(d.port)}" placeholder="${d.type === 'HTTP' ? '8080' : '1080'}" inputmode="numeric">
+            <input id="p-port" value="${esc(d.port)}" placeholder="${(PROXY_TYPES[d.type] || PROXY_TYPES.SOCKS5).port}" inputmode="numeric">
             <span class="err" id="pe-port" hidden>Порт — число от 1 до 65535</span></div>
         </div></div>
-      <div class="section"><h2>Вход, если сервер требует</h2>
+      <div class="section" id="sec-secret" style="display:${(PROXY_TYPES[d.type] || PROXY_TYPES.SOCKS5).secret ? '' : 'none'}"><h2 id="p-secret-title">Секрет прокси</h2>
         <div class="card">
-          <div class="field"><label for="p-user">Логин</label>
-            <input class="text" id="p-user" value="${esc(d.user)}" placeholder="не нужен" autocomplete="off" spellcheck="false"></div>
-          <div class="field"><label for="p-pass">Пароль</label>
+          <div class="field"><label for="p-secret" id="p-secret-label">Секрет</label>
+            <input class="text" id="p-secret" value="${esc(d.secret || '')}" placeholder="" autocomplete="off" spellcheck="false">
+            <span class="pastenote" id="p-secret-hint"></span>
+            <span class="err" id="pe-secret" hidden></span></div>
+        </div></div>
+      <div class="section" id="sec-auth" style="display:${(PROXY_TYPES[d.type] || PROXY_TYPES.SOCKS5).telegram ? 'none' : ''}"><h2 id="p-auth-title">Вход, если сервер требует</h2>
+        <div class="card">
+          <div class="field"><label for="p-user" id="p-user-label">Логин</label>
+            <input class="text" id="p-user" value="${esc(d.user)}" placeholder="не нужен" autocomplete="off" spellcheck="false">
+            <span class="err" id="pe-user" hidden>Укажите имя пользователя SSH-сервера (например, root)</span></div>
+          <div class="field"><label for="p-pass" id="p-pass-label">Пароль</label>
             <input class="text" id="p-pass" type="password" value="${esc(d.pass)}" placeholder="не нужен" autocomplete="off">
             <span class="err" id="pe-pass" hidden>Если указан пароль, укажите и логин</span></div>
         </div></div>
       ${existing ? '<button type="button" class="danger" id="pdel">Удалить прокси</button>' : ''}
+      ${existing && isTgProxy(existing) ? '<button type="button" class="addpeer" id="ptg-open">Открыть в Telegram с этим прокси</button>' : ''}
       </form>
     </main>`;
   const bind = (id, key) => $(id).addEventListener('input', e => { d[key] = e.target.value; });
   bind('#p-name','name'); bind('#p-host','host'); bind('#p-port','port'); bind('#p-user','user'); bind('#p-pass','pass');
+  bind('#p-secret','secret');
+  const detectLink = v => {
+    const p = mtprotoFromLink(v);
+    if(!p) return;
+    d.type = 'MTProto'; d.host = p.server; d.port = p.port; d.secret = p.secret || d.secret || '';
+    $('#p-host').value = d.host; $('#p-port').value = d.port; $('#p-secret').value = d.secret;
+    drawType();
+    toast('Ссылка из Telegram разобрана: адрес, порт и секрет подставлены');
+  };
+  $('#p-host').addEventListener('input', e => { if(/^(tg:\/\/|https?:\/\/(?:t\.me|telegram\.me|telegram\.dog)\/proxy)/i.test(e.target.value.trim())) detectLink(e.target.value); });
+  $('#p-secret').addEventListener('input', e => { if(/^(tg:\/\/|https?:\/\/(?:t\.me|telegram\.me|telegram\.dog)\/proxy)/i.test(e.target.value.trim())) detectLink(e.target.value); });
   const drawType = () => {
     app.querySelectorAll('[data-ptype]').forEach(b => b.setAttribute('aria-pressed', b.dataset.ptype === d.type));
-    $('#ptype-hint').textContent = IS_DESK
-      ? (d.type === 'SOCKS5'
-        ? 'Переключатель в списке включит прокси в настройках Windows для браузеров и программ'
-        : 'HTTP-прокси включается в настройках Windows так же; часть программ его игнорирует')
-      : (d.type === 'SOCKS5'
-        ? 'Переключатель в списке пустит через этот прокси весь трафик телефона'
-        : 'HTTP-прокси нельзя включить на весь телефон — укажите его вручную в настройках браузера. Для всего телефона выберите SOCKS5');
-    $('#p-port').placeholder = d.type === 'HTTP' ? '8080' : '1080';
+    const t = PROXY_TYPES[d.type] || PROXY_TYPES.SOCKS5;
+    const tg = !!t.telegram;
+    $('#sec-secret').style.display = t.secret ? '' : 'none';
+    $('#sec-auth').style.display = tg ? 'none' : '';
+    $('#p-auth-title').textContent = d.type === 'SSH' ? 'Вход на SSH-сервер' : 'Вход, если сервер требует';
+    $('#p-user-label').textContent = t.user || 'Логин';
+    $('#p-pass-label').textContent = t.pass || 'Пароль';
+    $('#p-user').placeholder = d.type === 'SSH' ? 'например, root' : 'не нужен';
+    $('#p-pass').placeholder = d.type === 'SSH' ? 'пароль SSH-сервера' : 'не нужен';
+    $('#pe-pass').textContent = d.type === 'SSH' ? 'Укажите пароль или вставьте ключ в поле «Ключ»' : 'Если указан пароль, укажите и логин';
+    if(t.secret){
+      $('#p-secret-title').textContent = tg ? 'Секрет прокси для Телеграма' : 'Ключ SSH (если вход по ключу)';
+      $('#p-secret-label').textContent = tg ? 'Секрет' : 'Ключ';
+      $('#p-secret').placeholder = tg ? 'секрет из ссылки или сама ссылка tg://proxy…' : 'строки ключа: -----BEGIN … PRIVATE KEY-----';
+      $('#p-secret-hint').textContent = tg
+        ? 'Вставьте ссылку tg://proxy?… в «Адрес сервера» или сюда — поля заполнятся сами'
+        : 'Оставьте пустым, если вход по паролю. Ключ не покидает это устройство';
+      $('#pe-secret').textContent = tg
+        ? 'Секрет — набор из 32 и более латинских букв a–f и цифр (в ссылке после secret=)'
+        : 'Ключ должен начинаться со строки -----BEGIN … PRIVATE KEY----- или поле оставьте пустым';
+    }
+    if(tg){
+      $('#ptype-hint').textContent = 'Прокси для Телеграма. Работает только в Telegram: переключатель в списке откроет Telegram с этим прокси — нажмите там «Включить». Трафик других программ и телефона через него не идёт';
+    } else if(d.type === 'SSH'){
+      $('#ptype-hint').textContent = IS_DESK
+        ? `${t.desc}. Переключатель в списке включит прокси через ваш SSH-сервер в настройках Windows для браузеров и программ`
+        : `${t.desc}. Переключатель в списке пустит через ваш SSH-сервер весь трафик телефона (только TCP: звонки и игры, которым нужен UDP, так не пойдут)`;
+    } else {
+      $('#ptype-hint').textContent = IS_DESK
+        ? `${t.desc}. Переключатель в списке включит прокси в настройках Windows для браузеров и программ`
+        : `${t.desc}. Переключатель в списке пустит через него весь трафик телефона${d.type === 'SOCKS5' ? '' : ' (звонки и игры, которым нужен UDP, — только через SOCKS5)'}`;
+    }
+    $('#p-port').placeholder = t.port;
   };
   app.querySelectorAll('[data-ptype]').forEach(b => b.onclick = () => { d.type = b.dataset.ptype; drawType(); });
   drawType();
@@ -2181,13 +2274,25 @@ function renderProxyEdit(){
       if(!del.classList.contains('confirm')){ del.classList.add('confirm'); del.textContent = 'Нажмите ещё раз, чтобы удалить'; return; }
       proxies = proxies.filter(x => x.id !== existing.id); saveProxies(); go({name:'proxy'}); toast('Прокси удалён');
     };
+    const tgo = $('#ptg-open');
+    if(tgo) tgo.onclick = () => openTgProxy(existing);
   }
+  const secretOk = () => {
+    const t = PROXY_TYPES[d.type] || PROXY_TYPES.SOCKS5;
+    if(!t.secret) return true;
+    const v = String(d.secret || '').trim();
+    if(t.telegram) return tgSecretOk(v);
+    return !v || /^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(v);
+  };
   function doSave(){
+    const t = PROXY_TYPES[d.type] || PROXY_TYPES.SOCKS5;
     const checks = [
       ['name', d.name.trim().length > 0 && d.name.trim().length <= 20],
       ['host', isHost(d.host.trim())],
       ['port', /^\d+$/.test(d.port.trim()) && +d.port > 0 && +d.port < 65536],
-      ['pass', !d.pass || !!d.user.trim()],
+      ['user', d.type !== 'SSH' || !!d.user.trim()],
+      ['secret', secretOk()],
+      ['pass', t.telegram || (d.type === 'SSH' ? !!(d.pass.trim() || (d.secret || '').trim()) : (!d.pass || !!d.user.trim()))],
     ];
     let ok = true;
     for(const [k, v] of checks){
@@ -2195,9 +2300,12 @@ function renderProxyEdit(){
       if(!v && ok){ $('#p-'+k).focus(); ok = false; }
     }
     if(!ok) return;
-    const clean = {name:d.name.trim(), type:d.type, host:d.host.trim().replace(/^\[|\]$/g,''), port:d.port.trim(), user:d.user.trim(), pass:d.pass};
-    if(existing) Object.assign(existing, clean); else proxies.push({id:uid(), on:false, ...clean});
-    saveProxies(); go({name:'proxy'}); toast('Сохранено');
+    const clean = {name:d.name.trim(), type:d.type, host:d.host.trim().replace(/^\[|\]$/g,''), port:d.port.trim(), user:d.user.trim(), pass:d.pass, secret:(d.secret || '').trim()};
+    let saved;
+    if(existing){ Object.assign(existing, clean); saved = existing; } else { saved = {id:uid(), on:false, ...clean}; proxies.push(saved); }
+    saveProxies(); go({name:'proxy'});
+    if(isTgProxy(saved)){ openTgProxy(saved); return; }
+    toast('Сохранено');
   }
 }
 
@@ -2208,11 +2316,12 @@ const PROXY_FAQ = [
   {q:'Что значит «Раздать по Wi-Fi»?', ex:'192.168.1.5:1080', a:`Телефон становится «точкой выхода» для других устройств в той же Wi-Fi сети, например компьютера. На компьютере укажите в настройках прокси адрес телефона, порт, логин и пароль из LocalProxy. Логин и пароль нужны, чтобы прокси не мог использовать кто угодно в этой сети.`},
   {q:'Чем прокси отличается от VPN?', ex:null, a:`VPN шифрует и направляет через сервер весь трафик телефона. Прокси проще: это сервер-посредник, через который идут запросы. Он меняет ваш адрес для сайтов, но сам трафик не шифрует, если сайт и так не открыт по HTTPS. Прокси удобен, когда нужен другой адрес для отдельного сервиса, например Telegram.`},
   {q:'Название', ex:'telegram', a:`Любое имя, чтобы отличать прокси в списке. До 20 символов.`},
-  {q:'Тип: SOCKS5 или HTTP', ex:'SOCKS5', a:`<b>SOCKS5</b> подходит для любых приложений, в том числе звонков и игр, и только его можно включить на весь телефон переключателем в списке. <b>HTTP</b> работает в основном для сайтов: его указывают вручную в настройках браузера. Тип указан там, где вы взяли прокси.`},
-  {q:'Как включить прокси-туннель?', ex:'SOCKS5 · proxy.example.org:1080', a:`Создайте туннель кнопкой «+», выберите <b>SOCKS5</b> и включите переключатель в списке. Android один раз спросит разрешение на VPN — нажмите «ОК». После этого весь трафик телефона, включая адреса сайтов, идёт через ваш прокси-сервер, а в строке туннеля видно, сколько данных прошло. Одновременно с VPN из LocalVPN прокси-туннель не работает: на телефоне может быть включён только один VPN. Звонки и некоторые игры используют UDP — они заработают, только если ваш прокси-сервер его поддерживает.`},
+  {q:'Тип прокси: SOCKS5, SOCKS4, HTTP, HTTPS, SSH или MTProto', ex:'SOCKS5', a:`Берите тот тип, который указан там, где вы взяли прокси. <b>SOCKS5</b> — самый универсальный: подходит для любых программ, в том числе звонков и игр. <b>SOCKS4</b> — старый вид SOCKS, без пароля; через него работают сайты и программы, но не работают звонки и игры. <b>HTTP</b> — в основном для сайтов и программ. <b>HTTPS</b> — тот же HTTP, но связь с самим прокси-сервером зашифрована; подходит, только если сервер это умеет. <b>SSH</b> — прокси через ваш собственный SSH-сервер (VPS): в «Пользователе» и «Пароле» — вход на сервер, либо вставьте ключ в поле «Ключ». Через SSH идут сайты и программы (только TCP), звонки и игры, которым нужен UDP, не пойдут. <b>MTProto</b> — «Прокси для Телеграма»: работает только в Telegram, переключатель в списке открывает Telegram с этим прокси. Все типы, кроме MTProto, можно включить на весь телефон переключателем в списке.`},
+  {q:'Как добавить прокси для Телеграма (MTProto)?', ex:'tg://proxy?server=…&port=443&secret=…', a:`Скопируйте у владельца прокси ссылку вида <code>tg://proxy?…</code> (или <code>t.me/proxy?…</code>) и вставьте её в поле «Адрес сервера» или «Секрет»: адрес, порт и секрет заполнятся сами. Нажмите «Сохранить» — откроется Telegram с вопросом «Включить прокси?», нажмите «Включить». В списке выберите тип <b>MTProto</b> при создании прокси вручную: адрес, порт и секрет (набор из 32 и более букв a–f и цифр) — их даёт владелец прокси. Важно: этот прокси работает только внутри Telegram и не меняет трафик браузера и других программ.`},
+  {q:'Как включить прокси-туннель?', ex:'SOCKS5 · proxy.example.org:1080', a:`Создайте туннель кнопкой «+», выберите нужный тип и включите переключатель в списке. Android один раз спросит разрешение на VPN — нажмите «ОК». После этого весь трафик телефона, включая адреса сайтов, идёт через ваш прокси-сервер, а в строке туннеля видно, сколько данных прошло. Одновременно с VPN из LocalVPN прокси-туннель не работает: на телефоне может быть включён только один VPN. Звонки и некоторые игры используют UDP — они работают только через SOCKS5 и только если ваш прокси-сервер его поддерживает.`},
   {q:'Адрес сервера', ex:'proxy.example.org', a:`Имя или IP-адрес прокси-сервера. Пишите только адрес, без <code>http://</code> и без порта.`},
-  {q:'Порт', ex:'1080', a:`Номер порта прокси-сервера. Обычно <code>1080</code> для SOCKS5 и <code>8080</code> или <code>3128</code> для HTTP, но точное значение даёт владелец сервера.`},
-  {q:'Логин и пароль', ex:'user / ••••••', a:`Нужны, только если сервер их требует. Тогда их выдают вместе с адресом. Публичные прокси обычно работают без них.`},
+  {q:'Порт', ex:'1080', a:`Номер порта прокси-сервера. Обычно <code>1080</code> для SOCKS5 и SOCKS4, <code>8080</code> или <code>3128</code> для HTTP, <code>443</code> для HTTPS и MTProto, <code>22</code> для SSH, но точное значение даёт владелец сервера.`},
+  {q:'Логин и пароль', ex:'user / ••••••', a:`Нужны, только если сервер их требует. Тогда их выдают вместе с адресом. Публичные прокси обычно работают без них. Для SOCKS4 пароль не используется, а при HTTPS-прокси подходит только сервер с правильным сертификатом.`},
   {q:'Где взять прокси?', ex:null, a:`У сервиса, который продаёт прокси, у администратора своего сервера или в настройках своего роутера. Будьте осторожны с бесплатными прокси из интернета: владелец сервера видит, куда вы заходите, и может подменять незашифрованные страницы.`},
 ];
 

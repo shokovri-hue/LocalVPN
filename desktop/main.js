@@ -262,7 +262,17 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('before-quit', () => { try { proxy.stop(); } catch (e) {} });
+let tunnelQuitHandled = false;
+app.on('before-quit', ev => {
+  try { proxy.stop(); } catch (e) {}
+  try {
+    if (!proxy.isTunnelRunning() || tunnelQuitHandled) return;
+    tunnelQuitHandled = true;
+    ev.preventDefault();
+    proxy.stopTunnel();
+    setSystemProxy(false).catch(() => {}).then(() => app.quit());
+  } catch (e) { try { proxy.stopTunnel(); } catch (err) {} }
+});
 
 ipcMain.on('get-running-sync', e => { e.returnValue = JSON.stringify(runningCache.list); });
 ipcMain.on('lan-ip', e => { e.returnValue = lanIp(); });
@@ -328,17 +338,29 @@ ipcMain.on('proxy-stats', e => { e.returnValue = JSON.stringify(proxy.getStats()
 ipcMain.on('set-proxy-tunnel', async (e, { on, cfg } = {}) => {
   const done = (id, error) => { if (win && !win.isDestroyed()) win.webContents.send('proxy-tunnel-state', id, error || null); };
   try {
-    if (!on) { await setSystemProxy(false); done(null, null); return; }
+    if (!on) { await setSystemProxy(false); proxy.stopTunnel(); done(null, null); return; }
     let p = {};
     try { p = JSON.parse(cfg || '{}'); } catch (err) {}
-    if (p.user || p.pass) { done(null, 'Системный прокси Windows не поддерживает логин и пароль — укажите прокси без входа'); return; }
     if (!p.host || !p.port) { done(null, 'Не указан адрес прокси'); return; }
-    const server = p.type === 'SOCKS5' ? `socks=${p.host}:${p.port}` : `${p.host}:${p.port}`;
-    await setSystemProxy(true, server);
+    const type = String(p.type || 'SOCKS5').toUpperCase();
+    if (!['SOCKS5', 'SOCKS4', 'HTTP', 'HTTPS', 'SSH'].includes(type)) { done(null, p.type === 'MTProto' ? 'Прокси для Телеграма включается в самом Telegram — нажмите переключатель ещё раз после обновления' : 'Неизвестный тип прокси'); return; }
+    const port = parseInt(p.port, 10);
+    if (!(port > 0 && port < 65536)) { done(null, 'Порт — число от 1 до 65535'); return; }
+    const local = await proxy.startTunnel({ type, host: String(p.host), port, user: String(p.user || ''), pass: String(p.pass || ''), secret: String(p.secret || '') });
+    try {
+      await setSystemProxy(true, `127.0.0.1:${local}`);
+    } catch (err) {
+      proxy.stopTunnel();
+      throw err;
+    }
     done(p.id, null);
   } catch (err) {
+    proxy.stopTunnel();
     done(null, String((err && err.message) || err));
   }
+});
+ipcMain.on('proxy-tunnel-stats', e => {
+  e.returnValue = proxy.isTunnelRunning() ? JSON.stringify(proxy.getTunnelStats()) : '{}';
 });
 
 // --- Резервная копия ---
@@ -412,6 +434,13 @@ function checkDesktopUpdate() {
 }
 ipcMain.on('check-update', () => checkDesktopUpdate());
 ipcMain.on('open-update', () => { try { shell.openExternal(updPage); } catch (e) {} });
+ipcMain.on('open-link', (e, url) => {
+  const ok = res => { if (win && !win.isDestroyed()) win.webContents.send('open-link-result', !!res); };
+  // Ссылка на MTProto-прокси Telegram (tg:// у установленного Telegram, либо https://t.me/proxy в браузере)
+  const u = String(url || '').trim();
+  if (!/^(tg:\/\/proxy\?|https:\/\/(t\.me|telegram\.me)\/proxy\?)/i.test(u)) { ok(false); return; }
+  Promise.resolve().then(() => shell.openExternal(u)).then(() => ok(true)).catch(() => ok(false));
+});
 
 ipcMain.on('warp-register', (e, pubKey) => {
   registerWarp(pubKey, (data, error) => {
