@@ -1,6 +1,6 @@
 {
   "name": "localvpn-desktop",
-  "version": "1.0.43",
+  "version": "1.0.45",
   "description": "LocalVPN for Windows",
   "main": "main.js",
   "author": "LocalVPN",

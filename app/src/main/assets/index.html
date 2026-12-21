@@ -1886,8 +1886,9 @@ function pIcon(g){
 // ===== Словарный бот =====
 // Открывает самодостаточный словарный бот из assets (app/src/main/assets/bot.html) в iframe.
 function botUrl(){
-  if(NATIVE) return 'https://appassets.androidplatform.net/assets/bot.html';
-  // В браузере (проверка) подключаем бота из соседней папки
+  // На телефоне страница открыта с appassets.androidplatform.net — бот лежит в assets.
+  // На компьютере (Electron) страница загружена из файла (file://…/ui/index.html) — бот рядом, в той же папке ui.
+  if(NATIVE && !IS_DESK) return 'https://appassets.androidplatform.net/assets/bot.html';
   return 'bot.html';
 }
 function renderBot(){
