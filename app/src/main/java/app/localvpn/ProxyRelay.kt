@@ -225,7 +225,6 @@ object ProxyRelay {
         val ch = try { session.openChannel("direct-tcpip") as ChannelDirectTCPIP } catch (e: Throwable) {
             throw IOException("SSH-сервер не разрешил соединение к $host:$port", e)
         }
-        ch.timeout = 15000
         ch.setHost(host)
         ch.setPort(port)
         ch.setOrgIPAddress("127.0.0.1")
