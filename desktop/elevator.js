@@ -1,6 +1,7 @@
 // Помощник LocalVPN на Windows: один раз спрашивает права администратора,
 // затем включает/выключает службы WireGuard/AmneziaWG без окон UAC.
 const net = require('net');
+const { spawn } = require('child_process');
 
 const TASK = 'LocalVPNHelper';
 const PIPE = '\\\\.\\pipe\\localvpn-helper';
@@ -54,6 +55,22 @@ module.exports = function createElevator(app, ctx) {
       return /^[A-Za-z0-9_=+.-]{1,32}\.conf$/.test(base) && fs.existsSync(abs);
     } catch (e) { return false; }
   }
+  function allowedXrayExe(exe) {
+    try {
+      const v = path.resolve(String(exe || ''));
+      const allowed = [];
+      if (process.resourcesPath) allowed.push(path.resolve(path.join(process.resourcesPath, 'bin', 'xray.exe')));
+      allowed.push(path.resolve(path.join(__dirname, 'bin', 'xray.exe')));
+      return allowed.includes(v) && fs.existsSync(v);
+    } catch (e) { return false; }
+  }
+  function insideXrayDir(file) {
+    try {
+      const dir = path.resolve(path.join(userDir(), 'xray')) + path.sep;
+      const abs = path.resolve(String(file || ''));
+      return abs.startsWith(dir);
+    } catch (e) { return false; }
+  }
 
   function run(cmd, args, ms) {
     return new Promise(resolve => {
@@ -75,6 +92,29 @@ module.exports = function createElevator(app, ctx) {
       if (action === 'tunnel-off') {
         if (!allowedExe(p.exe) || !safeName(p.name)) throw new Error('Недопустимый запрос');
         await runExe(p.exe, ['/uninstalltunnelservice', p.name], 40000);
+        return { ok: true };
+      }
+      if (action === 'xray-on') {
+        if (!allowedXrayExe(p.exe)) throw new Error('Недопустимый файл Xray');
+        if (!insideXrayDir(p.file) || !insideXrayDir(p.pidFile) || !insideXrayDir(p.logFile)) throw new Error('Недопустимый файл настроек Xray');
+        let logFd = null;
+        try { logFd = fs.openSync(p.logFile, 'a'); } catch (e) {}
+        const child = spawn(p.exe, ['run', '-c', p.file], {
+          detached: true, windowsHide: true,
+          stdio: ['ignore', logFd !== null ? logFd : 'ignore', logFd !== null ? logFd : 'ignore'],
+        });
+        if (!child || !child.pid) throw new Error('Не удалось запустить Xray');
+        child.unref();
+        if (logFd !== null) { try { fs.closeSync(logFd); } catch (e) {} }
+        fs.writeFileSync(p.pidFile, JSON.stringify({ pid: child.pid, name: String(p.name || 'INCY') }), 'utf8');
+        return { ok: true };
+      }
+      if (action === 'xray-off') {
+        if (!insideXrayDir(p.pidFile)) throw new Error('Недопустимый файл Xray');
+        let pid = 0;
+        try { pid = parseInt(JSON.parse(fs.readFileSync(p.pidFile, 'utf8')).pid, 10); } catch (e) {}
+        if (pid > 0) await run('taskkill.exe', ['/PID', String(pid), '/T', '/F'], 10000);
+        try { fs.unlinkSync(p.pidFile); } catch (e) {}
         return { ok: true };
       }
       return { ok: false, error: 'Неизвестное действие' };

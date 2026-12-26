@@ -6,6 +6,7 @@ const https = require('https');
 const { execFile } = require('child_process');
 const proxy = require('./proxy');
 const helperLib = require('./elevator');
+const xray = require('./xray');
 
 // --- Помощник: включение VPN без окна UAC (права администратора запрашиваются один раз) ---
 let helper = null;
@@ -70,11 +71,18 @@ function runExe(exe, args, timeoutMs) {
 async function readRunning() {
   const script = "$s=@(); Get-Service | Where-Object { ($_.Name -like 'WireGuardTunnel$*' -or $_.Name -like 'AmneziaWGTunnel$*') -and $_.Status -eq 'Running' } | ForEach-Object { $s += $_.Name.Substring(16) }; if($s.Count -eq 0){ '[]' } else { $s | ConvertTo-Json -Compress }";
   const { err, out } = await ps(script);
-  if (err) return [];
+  let list = [];
+  if (!err) {
+    try {
+      const v = JSON.parse(out.trim() || '[]');
+      list = Array.isArray(v) ? v : [v];
+    } catch (e) { list = []; }
+  }
   try {
-    const v = JSON.parse(out.trim() || '[]');
-    return Array.isArray(v) ? v : [v];
-  } catch (e) { return []; }
+    const xn = xray.isRunningName(app);
+    if (xn && !list.includes(xn)) list.push(xn);
+  } catch (e) {}
+  return list;
 }
 
 function refreshRunning() {
@@ -117,6 +125,55 @@ function serviceExists(prefix, name) {
   const full = prefix + '$' + name;
   const script = `if(Get-Service -Name '${full.replace(/'/g, "''")}' -ErrorAction SilentlyContinue){ '1' } else { '0' }`;
   return ps(script).then(({ out }) => out.trim() === '1');
+}
+
+async function stopXray(app) {
+  const p = xray.readPid(app);
+  if (!p) { xray.clearPid(app); return; }
+  const h = initHelper();
+  const viaHelper = async (action, payload) => {
+    if (!h || !h.runViaHelper) return false;
+    return await h.runViaHelper(action, payload);
+  };
+  try {
+    if (!(await viaHelper('xray-off', { pidFile: xray.pidFile(app) }))) {
+      await ps(`Stop-Process -Id ${p.pid} -Force -ErrorAction SilentlyContinue`, 10000);
+    }
+  } catch (e) {
+    try { process.kill(p.pid); } catch (err) {}
+  }
+  xray.clearPid(app);
+  await sleep(500);
+}
+
+async function startXray(app, name, configText) {
+  const exe = xray.exePath(app);
+  if (!fs.existsSync(exe)) throw new Error('Не найден xray.exe в установке LocalVPN');
+  if (xray.isRunningName(app)) await stopXray(app);
+  const cfg = xray.buildConfig(configText);
+  const file = xray.configFile(app);
+  const pidFile = xray.pidFile(app);
+  const logFile = xray.logFile(app);
+  fs.writeFileSync(file, JSON.stringify(cfg), 'utf8');
+  try { fs.writeFileSync(logFile, '', 'utf8'); } catch (e) {}
+  const h = initHelper();
+  const viaHelper = async (action, payload) => {
+    if (!h || !h.runViaHelper) return false;
+    return await h.runViaHelper(action, payload);
+  };
+  if (!(await viaHelper('xray-on', { exe, file, pidFile, logFile, name }))) {
+    const script = `$p = Start-Process -FilePath '${exe.replace(/'/g, "''")}' -ArgumentList 'run','-c','${file.replace(/'/g, "''")}' -Verb RunAs -WindowStyle Hidden -PassThru; $p.Id`;
+    const { err, out } = await ps(script, 120000);
+    const pid = parseInt(String(out || '').trim(), 10) || 0;
+    if (err || !pid) throw new Error('Не удалось запустить Xray (возможно, отменено окно администратора)');
+    xray.writePid(app, pid, name);
+  }
+  await sleep(1500);
+  if (!xray.isRunningName(app)) {
+    let tail = '';
+    try { tail = fs.readFileSync(logFile, 'utf8').split(/\r?\n/).slice(-3).join(' '); } catch (e) {}
+    throw new Error('Xray не запустился' + (tail ? ': ' + tail : '. Проверьте права администратора'));
+  }
 }
 
 function safeName(name) {
@@ -289,8 +346,17 @@ if (!helperMode) {
 
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   let tunnelQuitHandled = false;
+  let xrayQuitHandled = false;
   app.on('before-quit', ev => {
     try { proxy.stop(); } catch (e) {}
+    try {
+      if (xray.isRunningName(app) && !xrayQuitHandled) {
+        xrayQuitHandled = true;
+        ev.preventDefault();
+        stopXray(app).catch(() => {}).then(() => app.quit());
+        return;
+      }
+    } catch (e) {}
     try {
       if (!proxy.isTunnelRunning() || tunnelQuitHandled) return;
       tunnelQuitHandled = true;
@@ -345,6 +411,32 @@ ipcMain.on('set-tunnel', async (e, { name, on, config }) => {
     const list = await refreshRunning();
     sendTunnelState(list, String((err && err.message) || err));
   }
+});
+
+ipcMain.on('set-xray-tunnel', async (e, { name, on, config } = {}) => {
+  const tn = String(name || 'INCY');
+  try {
+    if (on) {
+      const cur = await refreshRunning();
+      const other = cur.find(x => x !== tn);
+      if (other) throw new Error('Сначала выключите другой VPN-туннель: одновременно может работать только один VPN');
+      if (proxy.isTunnelRunning()) throw new Error('Сначала выключите прокси-туннель: VPN и прокси не работают одновременно');
+      await startXray(app, tn, config);
+    } else {
+      await stopXray(app);
+    }
+    const list = await refreshRunning();
+    sendTunnelState(list, null);
+  } catch (err) {
+    const list = await refreshRunning();
+    sendTunnelState(list, String((err && err.message) || err));
+  }
+});
+
+ipcMain.on('fetch-subscription', (e, url) => {
+  xray.fetchSubscription(String(url || ''), (text, error) => {
+    if (win && !win.isDestroyed()) win.webContents.send('subscription-result', text, error || null);
+  });
 });
 
 ipcMain.on('engine-sync', e => {
@@ -490,4 +582,6 @@ ipcMain.on('fetch-url', (e, url) => {
     if (win && !win.isDestroyed()) win.webContents.send('fetch-result', text, error || null);
   });
 });
+
+// fetch-subscription выше уже обрабатывает подписку INCY (см. ipcMain.on('fetch-subscription')).
 

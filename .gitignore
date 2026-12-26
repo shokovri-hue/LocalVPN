@@ -10,3 +10,5 @@ captures/
 desktop/node_modules/
 desktop/ui/
 desktop/dist/
+
+desktop/bin/

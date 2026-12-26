@@ -2411,7 +2411,7 @@ function renderList(){
       <button id="m-warp">${ICON.cloud} Бесплатный WARP от Cloudflare</button>
       <button id="m-proton">${ICON.cloud} Получить конфиг ProtonVPN</button>
       <button id="m-url">${ICON.cloud} Загрузить конфиг по ссылке</button>
-      ${IS_DESK ? '' : `<button id="m-incy">${ICON.cloud} Добавить подписку INCY</button>`}
+      <button id="m-incy">${ICON.cloud} Добавить подписку INCY</button>
     </div>`;
 
   app.querySelectorAll('.row').forEach(r=>{
@@ -3231,6 +3231,24 @@ function xrayUniqueName(base){
   while(tunnels.some(t => t.name === name)) name = b + ' ' + (i++);
   return name;
 }
+function normalizeXrayOutbounds(list){
+  return (Array.isArray(list) ? list : []).map(o => {
+    if(!o || typeof o !== 'object') return o;
+    if(String(o.protocol || '').toLowerCase() === 'vless' && o.settings && Array.isArray(o.settings.vnext) && o.settings.vnext.length){
+      const v = o.settings.vnext[0] || {};
+      const u = Array.isArray(v.users) && v.users[0] || {};
+      const ns = Object.assign({}, o.settings);
+      delete ns.vnext;
+      ns.address = v.address;
+      ns.port = v.port;
+      if(u.id !== undefined) ns.id = u.id;
+      if(u.flow !== undefined) ns.flow = u.flow;
+      if(u.encryption !== undefined) ns.encryption = u.encryption;
+      return Object.assign({}, o, {settings: ns});
+    }
+    return o;
+  });
+}
 function xrayServerOf(cfg){
   const outs = Array.isArray(cfg && cfg.outbounds) ? cfg.outbounds : [];
   for(const o of outs){
@@ -3251,7 +3269,7 @@ function importIncyJson(text){
   const added = [];
   for(const item of data){
     if(!item || typeof item !== 'object') continue;
-    const outbounds = Array.isArray(item.outbounds) ? item.outbounds : [];
+    const outbounds = normalizeXrayOutbounds(item.outbounds);
     if(!outbounds.length) continue;
     const info = xrayServerOf({outbounds});
     if(!info) continue;

@@ -97,9 +97,10 @@ class XrayVpnService : VpnService() {
     /** Оставляет только то, что нужно Xray-core: SOCKS-вход и outbounds. */
     private fun cleanConfig(cfgJson: String): JSONObject {
         val src = JSONObject(cfgJson)
-        val outbounds = src.optJSONArray("outbounds")
+        val sourceOutbounds = src.optJSONArray("outbounds")
             ?: throw IllegalStateException("В конфиге INCY нет серверов (outbounds)")
-        if (outbounds.length() == 0) throw IllegalStateException("В конфиге INCY нет серверов")
+        if (sourceOutbounds.length() == 0) throw IllegalStateException("В конфиге INCY нет серверов")
+        val outbounds = normalizeOutbounds(sourceOutbounds)
         val clean = JSONObject()
         clean.put("log", JSONObject().put("loglevel", "warning"))
         clean.put("inbounds", JSONArray().put(JSONObject()
@@ -110,6 +111,31 @@ class XrayVpnService : VpnService() {
             .put("settings", JSONObject().put("auth", "noauth").put("udp", true))))
         clean.put("outbounds", outbounds)
         return clean
+    }
+
+    /** Старые подписки INCY отдают VLESS с settings.vnext — новый Xray требует плоский settings. */
+    private fun normalizeOutbounds(list: JSONArray): JSONArray {
+        val out = JSONArray()
+        for (i in 0 until list.length()) {
+            val o = list.optJSONObject(i) ?: continue
+            if (o.optString("protocol").lowercase() == "vless") {
+                val st = o.optJSONObject("settings")
+                val vnext = st?.optJSONArray("vnext")
+                if (st != null && vnext != null && vnext.length() > 0) {
+                    val v = vnext.optJSONObject(0) ?: JSONObject()
+                    val users = v.optJSONArray("users")
+                    val u = if (users != null && users.length() > 0) users.optJSONObject(0) ?: JSONObject() else JSONObject()
+                    val ns = JSONObject()
+                    for (k in st.keys()) if (k != "vnext") ns.put(k, st.get(k))
+                    ns.put("address", v.opt("address"))
+                    ns.put("port", v.opt("port"))
+                    for (k in u.keys()) ns.put(k, u.get(k))
+                    o.put("settings", ns)
+                }
+            }
+            out.put(o)
+        }
+        return out
     }
 
     private fun initCore() {

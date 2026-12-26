@@ -25,6 +25,8 @@ window.Android = {
   openUpdate: () => ipcRenderer.send('open-update'),
   warpRegister: key => ipcRenderer.send('warp-register', key),
   fetchConfig: url => ipcRenderer.send('fetch-url', url),
+  fetchSubscription: url => ipcRenderer.send('fetch-subscription', url),
+  setXrayTunnel: (name, on, config) => ipcRenderer.send('set-xray-tunnel', { name, on, config }),
   openLink: url => ipcRenderer.send('open-link', url),
   getInstalledApps: () => '[]',
   isInstalled: () => false,
@@ -39,6 +41,9 @@ ipcRenderer.on('warp-result', (e, data, error) => {
 });
 ipcRenderer.on('fetch-result', (e, text, error) => {
   if (typeof window.onFetchConfig === 'function') window.onFetchConfig(text, error);
+});
+ipcRenderer.on('subscription-result', (e, text, error) => {
+  if (typeof window.onSubscription === 'function') window.onSubscription(text, error);
 });
 ipcRenderer.on('open-link-result', (e, ok) => {
   if (typeof window.onOpenLinkResult === 'function') window.onOpenLinkResult(!!ok);
