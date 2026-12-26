@@ -54,7 +54,7 @@ object ProxyController {
             var error: String? = null
             try {
                 if (on) {
-                    if (VpnController.running(app).isNotEmpty())
+                    if (VpnController.running(app).isNotEmpty() || XrayController.isRunning(app))
                         throw IllegalStateException("Сначала выключите VPN: прокси и VPN не работают одновременно")
                     val parsed = Config.parse(ByteArrayInputStream(configText.toByteArray(Charsets.UTF_8)))
                     if (parsed.peers.isEmpty()) throw IllegalStateException("В настройках прокси нет сервера")

@@ -581,6 +581,8 @@ function setMainOn(on){
   main.pending = true; render();
   NATIVE.setTunnel(MAIN_NAME, on, on ? mainConf() : '');
 }
+const IS_XRAY = t => !!(t && t.kind === 'xray');
+const tunnelEndpoint = t => IS_XRAY(t) ? (t.server || '') : ((t && t.peers && t.peers[0] && t.peers[0].endpoint) || '');
 const anyOn = () => main.on || tunnels.some(t => t.on);
 
 function powerTarget(){
@@ -596,7 +598,12 @@ function setTunnelOn(id, on){
     return;
   }
   t.pending = true; render();
-  NATIVE.setTunnel(t.name, on, on ? confText(t) : '');
+  if(IS_XRAY(t)){
+    if(typeof NATIVE.setXrayTunnel !== 'function'){ t.pending = false; toast('Туннели INCY работают только в приложении на Android'); render(); return; }
+    NATIVE.setXrayTunnel(t.name, on, on ? JSON.stringify(t.config) : '');
+  } else {
+    NATIVE.setTunnel(t.name, on, on ? confText(t) : '');
+  }
 }
 // Ответ от Android: running — имена работающих туннелей, error — текст ошибки или null
 window.onTunnelState = (running, error) => {
@@ -616,7 +623,8 @@ function reapplyRunning(oldName){
   const t = tunnels.find(x => x.on); if(!t) return;
   if(oldName && oldName !== t.name) NATIVE.setTunnel(oldName, false, '');
   t.pending = true;
-  NATIVE.setTunnel(t.name, true, confText(t));
+  if(IS_XRAY(t)){ if(typeof NATIVE.setXrayTunnel === 'function') NATIVE.setXrayTunnel(t.name, true, JSON.stringify(t.config)); }
+  else NATIVE.setTunnel(t.name, true, confText(t));
 }
 function syncRunning(){
   if(!NATIVE) return;
@@ -641,7 +649,7 @@ window.appBack = () => {
   if(view.name === 'netcheck'){ go({name:'home'}); return true; }
   if(view.name === 'pc'){ go({name:'home'}); return true; }
   if(view.name === 'diag'){ go({name:'home'}); return true; }
-  if(view.name === 'urlfetch'){ go({name:'list'}); return true; }
+  if(view.name === 'urlfetch' || view.name === 'incy'){ go({name:'list'}); return true; }
   if(view.name === 'news' || view.name === 'ownerlaws'){ go({name:'home'}); return true; }
   if(view.name === 'list' || view.name === 'proxy' || view.name === 'games' || view.name === 'bot'){ go({name:'home'}); return true; }
   const back = $('#back'); if(back){ back.click(); return true; }
@@ -901,6 +909,7 @@ function render(){
   else if(view.name==='diag') renderDiag();
   else if(view.name==='proton') renderProton();
   else if(view.name==='urlfetch') renderFetchUrl();
+  else if(view.name==='incy') renderIncy();
   else if(view.name==='news') renderServerNews();
   else if(view.name==='ownerlaws') renderOwnerLaws();
   else if(view.name==='bot') renderBot();
@@ -1239,7 +1248,7 @@ function serverCodeFor(t){
 }
 const normCode = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]/g, '');
 function endpointHost(t){
-  const ep = (t && t.peers && t.peers[0] && t.peers[0].endpoint) || '';
+      const ep = tunnelEndpoint(t);
   if(!ep) return '';
   const br = ep.match(/^\[([^\]]+)\](?::\d+)?$/);
   if(br) return br[1];
@@ -1372,7 +1381,7 @@ function renderGames(){
                 ? `<label class="g-tun sel">
                     <input type="radio" name="lant" value="${t.id}" checked>
                     <span class="g-tun-name">${esc(t.name)}</span>
-                    <span class="g-tun-tag">${esc(t.peers && t.peers[0] && t.peers[0].endpoint ? t.peers[0].endpoint : 'свой сервер')}</span>
+                    <span class="g-tun-tag">${esc(tunnelEndpoint(t) || 'свой сервер')}</span>
                   </label>`
                 : ''}
             `).join('')}
@@ -1479,7 +1488,7 @@ function renderLanSelect(){
           <label class="g-tun ${sel && t.id===sel.id ? 'sel':''}">
             <input type="radio" name="lant" value="${t.id}" data-id="${t.id}" ${sel && t.id===sel.id ? 'checked':''}>
             <span class="g-tun-name">${esc(t.name)}</span>
-            <span class="g-tun-tag" data-ping="${t.id}">${esc(t.peers && t.peers[0] && t.peers[0].endpoint ? t.peers[0].endpoint : 'свой сервер')}</span>
+            <span class="g-tun-tag" data-ping="${t.id}">${esc(tunnelEndpoint(t) || 'свой сервер')}</span>
           </label>`).join('')}
       </div>
       <button type="button" class="g-newtun" id="ls-create">+ Создать новый туннель</button>
@@ -1643,14 +1652,14 @@ function renderPc(){
   let selId = view.pcId || '';
   if(!selId){ try{ selId = localStorage.getItem('pc.tunnel') || ''; }catch(e){} }
   if(selId !== MAIN_NAME && !tunnels.some(t => t.id === selId)) selId = tunnels[0] ? tunnels[0].id : (hasWarp ? MAIN_NAME : '');
-  const confOf = id => id === MAIN_NAME ? mainConf() : (() => { const t = tunnels.find(x => x.id === id); return t ? confText(t) : ''; })();
+  const confOf = id => id === MAIN_NAME ? mainConf() : (() => { const t = tunnels.find(x => x.id === id); return t && !IS_XRAY(t) ? confText(t) : ''; })();
   const labelOf = id => id === MAIN_NAME ? 'WARP (встроенный)' : ((tunnels.find(x => x.id === id) || {}).name || '—');
   const conf = confOf(selId);
   const options = tunnels.map(t => `
     <label class="g-tun ${selId===t.id?'sel':''}">
       <input type="radio" name="pct" value="${t.id}" ${selId===t.id?'checked':''}>
       <span class="g-tun-name">${esc(t.name)}</span>
-      <span class="g-tun-tag">${esc(t.peers && t.peers[0] && t.peers[0].endpoint ? t.peers[0].endpoint : 'свой сервер')}</span>
+      <span class="g-tun-tag">${esc(tunnelEndpoint(t) || 'свой сервер')}</span>
     </label>`).join('') + (hasWarp ? `
     <label class="g-tun ${selId===MAIN_NAME?'sel':''}">
       <input type="radio" name="pct" value="${MAIN_NAME}" ${selId===MAIN_NAME?'checked':''}>
@@ -2363,7 +2372,7 @@ function renderList(){
           <span class="dot"></span>
           <div class="meta">
             <div class="name">${esc(t.name)}</div>
-            <div class="sub">${esc(t.peers?.[0]?.endpoint || t.address)}${t.pending?' · подождите…':t.on?' · подключён':''}</div>
+            <div class="sub">${esc(IS_XRAY(t) ? 'INCY · ' + (t.server || 'сервер') : (t.peers?.[0]?.endpoint || t.address))}${t.pending?' · подождите…':t.on?' · подключён':''}</div>
           </div>
           <label class="switch" title="Включить туннель"><input type="checkbox" id="sw-${t.id}" ${t.on?'checked':''} ${t.pending?'disabled':''} aria-label="Включить ${esc(t.name)}"><span></span></label>
         </div>`).join('')}</div>`
@@ -2384,6 +2393,7 @@ function renderList(){
       <button id="m-warp">${ICON.cloud} Бесплатный WARP от Cloudflare</button>
       <button id="m-proton">${ICON.cloud} Получить конфиг ProtonVPN</button>
       <button id="m-url">${ICON.cloud} Загрузить конфиг по ссылке</button>
+      ${IS_DESK ? '' : `<button id="m-incy">${ICON.cloud} Добавить подписку INCY</button>`}
     </div>`;
 
   app.querySelectorAll('.row').forEach(r=>{
@@ -2420,6 +2430,7 @@ function renderList(){
   $('#m-warp').onclick = () => { $('#menu').hidden = true; getWarp(); };
   $('#m-proton').onclick = () => { $('#menu').hidden = true; go({name:'proton'}); };
   $('#m-url').onclick = () => { $('#menu').hidden = true; go({name:'urlfetch'}); };
+  const mi = $('#m-incy'); if(mi) mi.onclick = () => { $('#menu').hidden = true; go({name:'incy'}); };
 }
 
 function openAppPicker(onCancel){
@@ -2543,6 +2554,7 @@ function confHtml(t){
 
 function renderDetail(){
   const t = tunnels.find(x=>x.id===view.id); if(!t) return go({name:'list'});
+  if(IS_XRAY(t)){ renderXrayDetail(t); return; }
   const pub = pubFromPriv(t.priv) || '—';
   app.innerHTML = `
     <header>
@@ -2594,6 +2606,36 @@ function renderDetail(){
   $('#cp-pub').onclick = () => copy(pub, $('#d-pub'));
   $('#cp-conf').onclick = () => copy(confText(t), $('#conf'));
   $('#qr-conf').onclick = () => showQr(confText(t), 'QR-код: ' + t.name);
+}
+
+function renderXrayDetail(t){
+  app.innerHTML = `
+    <header>
+      <button class="iconbtn" id="back" aria-label="Назад">${ICON.back}</button>
+      <h1>${esc(t.name)}</h1>
+      <button class="textbtn" id="xdel">Удалить</button>
+    </header>
+    <main>
+      <div class="section"><h2>Сервер INCY</h2>
+        <div class="card">
+          <div class="field"><label>Статус</label><div class="inline" style="justify-content:space-between">
+            <span style="font-weight:700;color:${t.on?'var(--on)':'var(--muted)'}">${t.pending?'Подождите…':t.on?'Подключён':'Отключён'}</span>
+            <label class="switch"><input type="checkbox" id="xsw" ${t.on?'checked':''} ${t.pending?'disabled':''} aria-label="Включить туннель"><span></span></label></div></div>
+          <div class="field"><label>Сервер</label><input readonly value="${esc(t.server || '—')}"></div>
+          <div class="field"><label>Протокол</label><input readonly value="${esc(t.protocol || 'VLESS')}"></div>
+          <div class="field"><label>Источник</label><input readonly value="${esc(t.source || 'INCY')}"></div>
+          <div class="field"><label>Через VPN идёт</label><input readonly value="${route.mode==='app' ? 'только ' + esc(route.app.n) : 'весь трафик устройства'}"></div>
+        </div></div>
+      <p class="hint" style="margin:-8px 4px 18px">Этот сервер работает через Xray-ядро и подписку INCY. Одновременно на телефоне может быть включён только один VPN.</p>
+    </main>`;
+  $('#back').onclick = () => go({name:'list'});
+  $('#xsw').onchange = e => setTunnelOn(t.id, e.target.checked);
+  $('#xdel').onclick = () => {
+    const b = $('#xdel');
+    if(!b.classList.contains('confirm')){ b.classList.add('confirm'); b.textContent = 'Нажмите ещё раз'; return; }
+    if(NATIVE && t.on && typeof NATIVE.setXrayTunnel === 'function') NATIVE.setXrayTunnel(t.name, false, '');
+    tunnels = tunnels.filter(x => x.id !== t.id); save(); go({name:'list'}); toast('Сервер INCY удалён');
+  };
 }
 
 function copy(text, el){
@@ -3163,6 +3205,98 @@ window.onFetchConfig = (text, error) => {
   go({name:'list'});
   toast('Туннель ' + t.name + ' создан. Включите его переключателем в списке');
 };
+// ===== Импорт подписки INCY (Xray) =====
+function xrayUniqueName(base){
+  let b = String(base || 'INCY').replace(/[\r\n]+/g, ' ').trim() || 'INCY';
+  if(b.length > 32) b = b.slice(0, 32).trim();
+  let name = b, i = 2;
+  while(tunnels.some(t => t.name === name)) name = b + ' ' + (i++);
+  return name;
+}
+function xrayServerOf(cfg){
+  const outs = Array.isArray(cfg && cfg.outbounds) ? cfg.outbounds : [];
+  for(const o of outs){
+    if(!o || !['vless','vmess','trojan','shadowsocks','hysteria2'].includes(String(o.protocol || '').toLowerCase())) continue;
+    const s = o.settings || {};
+    const v = Array.isArray(s.vnext) && s.vnext[0] || null;
+    const h = Array.isArray(s.servers) && s.servers[0] || null;
+    const addr = (v && v.address) || (h && h.address) || '';
+    const port = (v && v.port) || (h && h.port) || '';
+    if(addr) return {protocol: o.protocol, endpoint: addr + (port ? ':' + port : '')};
+  }
+  return null;
+}
+function importIncyJson(text){
+  let data;
+  try{ data = JSON.parse(String(text || '').trim()); }catch(e){ return {error: 'Сервер прислал не JSON-подписку INCY'}; }
+  if(!Array.isArray(data)) return {error: 'В ответе нет списка серверов'};
+  const added = [];
+  for(const item of data){
+    if(!item || typeof item !== 'object') continue;
+    const outbounds = Array.isArray(item.outbounds) ? item.outbounds : [];
+    if(!outbounds.length) continue;
+    const info = xrayServerOf({outbounds});
+    if(!info) continue;
+    const remarks = String(item.remarks || item.name || 'INCY').trim();
+    const name = xrayUniqueName(remarks);
+    const t = {id: uid(), kind: 'xray', name, remarks, protocol: info.protocol,
+      server: info.endpoint, config: {outbounds}, source: 'INCY', on: false, pending: false};
+    tunnels.push(t); added.push(t);
+  }
+  if(!added.length) return {error: 'В подписке не нашлось серверов VLESS/VMess/Trojan'};
+  save();
+  return {added};
+}
+let incyBusy = false;
+window.onSubscription = (text, error) => {
+  incyBusy = false;
+  const note = document.querySelector('#incy-note');
+  const btn = document.getElementById('incy-get');
+  if(btn){ btn.disabled = false; btn.textContent = 'Загрузить серверы'; }
+  const fail = msg => { if(note){ note.hidden = false; note.textContent = msg; note.style.color = 'var(--danger)'; } toast(msg); };
+  if(error){ fail(error); return; }
+  if(!text){ fail('Пустой ответ от сервера'); return; }
+  const r = importIncyJson(text);
+  if(r.error){ fail(r.error); return; }
+  go({name: 'list'});
+  toast('Добавлено серверов INCY: ' + r.added.length);
+};
+function renderIncy(){
+  document.title = 'Подписка INCY';
+  const can = !!(NATIVE && typeof NATIVE.fetchSubscription === 'function');
+  app.innerHTML = `
+    <header>
+      <button class="iconbtn" id="back" aria-label="Отмена">${ICON.back}</button>
+      <h1>Подписка INCY</h1>
+    </header>
+    <main>
+      <div class="section"><h2>Ссылка на подписку INCY</h2>
+        <div class="card">
+          <div class="field"><label for="incy-url">Ссылка-подписка</label>
+            <input id="incy-url" type="url" placeholder="https://..." spellcheck="false" autocomplete="off">
+            <span class="err" id="incy-note" hidden></span></div>
+        </div>
+        <p class="hint">Вставьте ссылку-подписку, которую вы обычно добавляете в INCY. Приложение скачает список серверов и добавит их в раздел «VPN» и в ускоритель. Ссылка не сохраняется в настройках.</p>
+      </div>
+      <button type="button" class="start-open" id="incy-get" style="width:100%" ${can ? '' : 'disabled'}>Загрузить серверы</button>
+      ${can ? '' : '<p class="hint" style="color:var(--danger);margin-top:12px">Импорт INCY работает только в приложении LocalVPN на Android.</p>'}
+    </main>`;
+  $('#back').onclick = () => go({name: 'list'});
+  const btn = $('#incy-get');
+  if(btn) btn.onclick = () => {
+    if(incyBusy) return;
+    const url = ($('#incy-url')?.value || '').trim();
+    const note = $('#incy-note');
+    if(!/^https?:\/\//i.test(url)){
+      if(note){ note.hidden = false; note.textContent = 'Вставьте ссылку http:// или https://'; note.style.color = 'var(--danger)'; }
+      return;
+    }
+    incyBusy = true; btn.disabled = true; btn.textContent = 'Загружаю…';
+    if(note) note.hidden = true;
+    NATIVE.fetchSubscription(url);
+  };
+}
+
 function renderImport(){
   app.innerHTML = `
     <header>

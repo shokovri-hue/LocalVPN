@@ -48,6 +48,11 @@ jobs:
             echo "::warning::Секрет KEYSTORE_BASE64 не задан. APK подписан временным ключом и не обновится поверх прошлой версии. Инструкция — в README."
           fi
 
+      - name: Скачать Xray-ядро для Android
+        run: |
+          mkdir -p app/libs
+          curl -fsSL -o app/libs/libv2ray.aar "https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.12.22/libv2ray.aar"
+
       - name: Собрать APK
         env:
           LOCALVPN_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || vars.KEYSTORE_PASSWORD }}

@@ -65,6 +65,7 @@ object VpnController {
                 if (on) {
                     if (ProxyController.isRunning()) throw IllegalStateException("Сначала выключите прокси: прокси и VPN не работают одновременно")
                     if (ProxyTunnels.running() != null) throw IllegalStateException("Сначала выключите прокси-туннель в LocalProxy: на телефоне может работать только один VPN")
+                    if (XrayController.isRunning(app)) throw IllegalStateException("Сначала выключите туннель INCY: одновременно может работать только один VPN")
                     val config = Config.parse(ByteArrayInputStream(configText.toByteArray(Charsets.UTF_8)))
                     if (config.peers.isEmpty()) throw IllegalStateException("Добавьте пир: без сервера туннелю некуда подключаться")
                     for (pkg in config.getInterface().includedApplications) {

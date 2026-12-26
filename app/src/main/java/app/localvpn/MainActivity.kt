@@ -38,9 +38,25 @@ class MainActivity : ComponentActivity() {
     private var pendingName: String? = null
     private var pendingConfig: String? = null
     private var pendingProxyTunnel: String? = null
+    private var pendingXrayName: String? = null
+    private var pendingXrayConfig: String? = null
+
+    private fun currentRunning(): List<String> = VpnController.running(this) + XrayController.running(this)
 
     private val vpnPermission =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val xrayName = pendingXrayName
+            val xrayConfig = pendingXrayConfig
+            pendingXrayName = null
+            pendingXrayConfig = null
+            if (xrayName != null && xrayConfig != null) {
+                if (result.resultCode == RESULT_OK) {
+                    XrayController.apply(this, xrayName, true, xrayConfig) { running, error -> deliver(running, error) }
+                } else {
+                    deliver(currentRunning(), "Без разрешения Android не сможет включить VPN")
+                }
+                return@registerForActivityResult
+            }
             val proxyCfg = pendingProxyTunnel
             pendingProxyTunnel = null
             if (proxyCfg != null) {
@@ -56,7 +72,7 @@ class MainActivity : ComponentActivity() {
             if (result.resultCode == RESULT_OK) {
                 VpnController.apply(this, name, true, config, this@MainActivity::deliver)
             } else {
-                deliver(VpnController.running(this), "Без разрешения Android не сможет включить VPN")
+                deliver(currentRunning(), "Без разрешения Android не сможет включить VPN")
             }
         }
 
@@ -171,6 +187,7 @@ class MainActivity : ComponentActivity() {
 
         // Прокси-туннель могли выключить извне (другое VPN-приложение) — сообщаем странице
         ProxyTunnels.setListener { id, error -> deliverProxyTunnel(id, error) }
+        XrayController.setListener { running, error -> deliver(running, error) }
 
         // Реклама Яндекса: загружаем заранее, показываем в естественные моменты не чаще раза в 7 минут
         Ads.start(this)
@@ -200,6 +217,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         Updater.setListener(null)
         ProxyTunnels.setListener(null)
+        XrayController.setListener(null)
         Ads.destroy()
         web.destroy()
         super.onDestroy()
@@ -227,7 +245,7 @@ class MainActivity : ComponentActivity() {
     inner class Bridge {
 
         @JavascriptInterface
-        fun getRunning(): String = JSONArray(VpnController.running(this@MainActivity)).toString()
+        fun getRunning(): String = JSONArray(currentRunning()).toString()
 
         @JavascriptInterface
         fun setTunnel(name: String, on: Boolean, config: String) {
@@ -243,6 +261,43 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 VpnController.apply(this@MainActivity, name, on, config, this@MainActivity::deliver)
+            }
+        }
+
+        /** VPN-туннель INCY: config — JSON одного Xray-конфига из подписки. */
+        @JavascriptInterface
+        fun setXrayTunnel(name: String, on: Boolean, config: String) {
+            runOnUiThread {
+                if (on) {
+                    val ask = VpnService.prepare(this@MainActivity)
+                    if (ask != null) {
+                        pendingXrayName = name
+                        pendingXrayConfig = config
+                        vpnPermission.launch(ask)
+                        return@runOnUiThread
+                    }
+                }
+                XrayController.apply(this@MainActivity, name, on, config) { running, error ->
+                    deliver(running, error)
+                }
+            }
+        }
+
+        /** Скачивает подписку INCY с нужными заголовками. Ответ — window.onSubscription(text, error). */
+        @JavascriptInterface
+        fun fetchSubscription(url: String) {
+            background.execute {
+                var text: String? = null
+                var error: String? = null
+                try {
+                    text = ConfigFetcher.fetchSubscription(this@MainActivity, url)
+                } catch (e: Exception) {
+                    error = ConfigFetcher.humanError(e)
+                }
+                val js = "window.onSubscription && window.onSubscription(" +
+                    (if (text == null) "null" else JSONObject.quote(text)) + ", " +
+                    (if (error == null) "null" else JSONObject.quote(error)) + ")"
+                runOnUiThread { if (!isDestroyed) web.evaluateJavascript(js, null) }
             }
         }
 

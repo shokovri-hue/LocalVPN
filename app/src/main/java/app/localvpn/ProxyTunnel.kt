@@ -152,7 +152,7 @@ object ProxyTunnels {
             var error: String? = null
             try {
                 if (on) {
-                    if (VpnController.running(app).isNotEmpty())
+                    if (VpnController.running(app).isNotEmpty() || XrayController.isRunning(app))
                         throw IllegalStateException("Сначала выключите VPN: прокси-туннель тоже работает через VPN Android")
                     val json = JSONObject(cfg)
                     val type = json.optString("type", "SOCKS5").uppercase()
