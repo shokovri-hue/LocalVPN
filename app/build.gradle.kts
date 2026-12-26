@@ -25,6 +25,10 @@ android {
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"
         buildConfigField("String", "YANDEX_AD_UNIT_ID", "\"$yandexAdUnitId\"")
+        // Xray-ядро содержит крупные .so; для APK оставляем 64-битный ARM (Redmi Note 13 и большинство современных телефонов)
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {
