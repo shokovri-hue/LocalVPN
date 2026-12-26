@@ -3238,8 +3238,8 @@ function xrayServerOf(cfg){
     const s = o.settings || {};
     const v = Array.isArray(s.vnext) && s.vnext[0] || null;
     const h = Array.isArray(s.servers) && s.servers[0] || null;
-    const addr = (v && v.address) || (h && h.address) || '';
-    const port = (v && v.port) || (h && h.port) || '';
+    const addr = s.address || (v && v.address) || (h && h.address) || '';
+    const port = s.port || (v && v.port) || (h && h.port) || '';
     if(addr) return {protocol: o.protocol, endpoint: addr + (port ? ':' + port : '')};
   }
   return null;
