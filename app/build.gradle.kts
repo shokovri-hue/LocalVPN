@@ -61,6 +61,12 @@ android {
         checkReleaseBuilds = false
         abortOnError = false
     }
+    packaging {
+        jniLibs {
+            // Сжимаем .so в APK: файл становится в разы меньше и реже повреждается при скачивании
+            useLegacyPackaging = true
+        }
+    }
 }
 
 kotlin {
