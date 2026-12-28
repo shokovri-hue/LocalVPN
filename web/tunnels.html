@@ -606,15 +606,24 @@ function setTunnelOn(id, on){
   }
 }
 // Ответ от Android: running — имена работающих туннелей, error — текст ошибки или null
+const RKN_VPN_HINT = 'Возможно из-за блокировки ВПН-сервисов от РКН';
+// Ошибки настроек, разрешений и подписки не связаны с блокировкой — подсказку о РКН к ним не добавляем.
+function vpnErrorWithHint(error){
+  const e = String(error || '').trim();
+  if(!e || e.includes('РКН')) return e;
+  if(/Ошибка в настройках|Ошибка в конфиге|нет раздела|не заполнено|неверный ключ|неверное число|Добавьте пир|не установлено|Сначала выключите|Без разрешения|Нет разрешения|не найден|Не найден|xray\.exe|Не удалось скачать|Сервер подписки|подписк|слишком больш|некорректн|Пустой ответ|не нашлось|Выберите|Не указан|Неизвестный тип|Порт —/i.test(e)) return e;
+  return e.replace(/[.!?…\s]+$/, '') + '. ' + RKN_VPN_HINT;
+}
 window.onTunnelState = (running, error) => {
   running = Array.isArray(running) ? running : [];
   if(running.length && !anyOn()) upSince = Date.now();
   tunnels.forEach(x => { x.pending = false; x.on = running.includes(x.name); });
   main.pending = false; main.on = running.includes(MAIN_NAME);
-  if(error) diagSet('tunnel', { msg: error, at: Date.now() });
+  const errText = error ? vpnErrorWithHint(error) : '';
+  if(error) diagSet('tunnel', { msg: errText, at: Date.now() });
   else if(running.length) diagSet('tunnel', undefined);
   save(); render();
-  if(error) toast(error); else { toast(running.length ? 'VPN подключён' : 'VPN отключён'); adMoment(); }
+  if(error) toast(errText); else { toast(running.length ? 'VPN подключён' : 'VPN отключён'); adMoment(); }
 };
 // После изменения настроек работающего туннеля переподключаем его с новым конфигом
 function reapplyRunning(oldName){
@@ -1018,7 +1027,7 @@ function statusFrom(json, since){
   if(age < 180) return {cls:'ok', text:`Связь с сервером есть · ${traffic}`};
   const waited = (Date.now() - since) / 1000;
   if(!st.handshake && waited < 15) return {cls:'wait', text:'Жду ответа от сервера…'};
-  return {cls:'bad', text:'Сервер не отвечает. Подключение, скорее всего, блокируется — см. FAQ'};
+  return {cls:'bad', text:`Сервер не отвечает. ${RKN_VPN_HINT} — см. FAQ`};
 }
 function netStatus(){
   if(!NATIVE || !anyOn()) return null;
